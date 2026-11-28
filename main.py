@@ -1,0 +1,383 @@
+"""AutoTube command line.
+
+Examples:
+  autotube make --format short              # the AI picks a topic, renders a Short
+  autotube make --format long --topic "How GPS works"
+  autotube make --format short --demo       # test the pipeline without an AI key
+  autotube app                              # AutoTube Studio in its own window (the Desktop icon runs this)
+  autotube dashboard                        # web UI at http://127.0.0.1:8765
+  autotube autopilot                        # run the schedule from config.yaml forever
+  autotube auth                             # connect your YouTube channel (one time)
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import os
+import sys
+
+for stream in (sys.stdout, sys.stderr):  # Windows consoles default to a legacy codepage
+    if stream is not None and hasattr(stream, "reconfigure"):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _publish_at(value: str) -> str:
+    """'2026-11-12 09:00' (local time) -> RFC3339 UTC."""
+    local = dt.datetime.strptime(value, "%Y-%m-%d %H:%M")
+    return local.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def cmd_make(args) -> int:
+    from autotube.pipeline import JobOptions, Pipeline
+
+    pipe = Pipeline(on_progress=None)
+    failures = 0
+    for i in range(args.count):
+        try:
+            row = pipe.run(JobOptions(
+                fmt=args.format, topic=args.topic if i == 0 else None, pillar=args.pillar,
+                upload=args.upload, privacy=args.privacy,
+                publish_at=_publish_at(args.publish_at) if args.publish_at else None, demo=args.demo,
+                script_path=args.script, style=args.style))
+            print(f"\n[OK] {row.get('title')}\n  video:  {row.get('video_path')}")
+            if row.get("youtube_id"):
+                print(f"  youtube: https://youtu.be/{row['youtube_id']}")
+            if row.get("error"):
+                print(f"  note:   {row['error']}")
+        except Exception as exc:
+            failures += 1
+            print(f"\n[FAILED] {exc}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+def cmd_autopilot(args) -> int:
+    from autotube.autopilot import RESTART, run_forever, start_new_version
+
+    try:
+        # wait_for_lock: takes over from an autopilot switched on in AutoTube Studio.
+        # restart_on_update: AutoTube was updated (e.g. through OneDrive), so a fresh copy loads the new code.
+        if run_forever(wait_for_lock=True, restart_on_update=True,
+                       handover=getattr(args, "handover", False)) == RESTART:
+            start_new_version()
+    except KeyboardInterrupt:
+        print("Autopilot stopped.")
+    return 0
+
+
+def cmd_dashboard(args) -> int:
+    from autotube.dashboard import serve
+
+    serve(port=args.port, open_browser=not args.no_browser)
+    return 0
+
+
+def cmd_app(args) -> int:
+    from autotube.desktop import launch
+
+    return launch(reopen=getattr(args, "reopen", False), autopilot_on=getattr(args, "autopilot_on", False))
+
+
+def cmd_install_app(args) -> int:
+    from autotube.desktop import install
+
+    for link in install():
+        print(f"Created {link}")
+    print("Double-click AutoTube Studio on your Desktop (or in the Start menu) to open the app.")
+    return 0
+
+
+def cmd_auth(args) -> int:
+    from autotube import uploader
+
+    title = uploader.authorize()
+    print(f"YouTube connected: {title}\nSet upload.enabled: true in config.yaml to upload automatically.")
+    return 0
+
+
+def cmd_upload(args) -> int:
+    from autotube.pipeline import Pipeline
+
+    vid = Pipeline().upload_existing(args.id, privacy=args.privacy,
+                                     publish_at=_publish_at(args.publish_at) if args.publish_at else None)
+    print(f"Uploaded: https://youtu.be/{vid}")
+    return 0
+
+
+def cmd_learn(args) -> int:
+    from autotube import insights
+    from autotube.config import load_config
+
+    data = insights.build(load_config())
+    p = data["profile"]
+    print(f"\nChannel profile for {data['channel']} ({data['video_count']} videos, median {data['median_views']:g} views)")
+    print(f"\n{p['summary']}\n\nWorks well:")
+    for x in p["what_works"]:
+        print(f"  + {x}")
+    print("Avoid:")
+    for x in p["what_to_avoid"]:
+        print(f"  - {x}")
+    print(f"Title style: {p['title_style']}\nHook style: {p['hook_style']}\nSuggested pillars:")
+    for pl in p["pillars"]:
+        print(f"  * {pl['name']}: {pl['description']}")
+    print(f"\nSaved to {insights.PROFILE_FILE}. New topics and scripts now use it.")
+    return 0
+
+
+def cmd_ideas(args) -> int:
+    from autotube import history, insights
+    from autotube.config import load_config
+    from autotube.llm import ScriptWriter
+    from autotube.pipeline import Pipeline
+
+    cfg = load_config()
+    history.init()
+    writer = ScriptWriter(cfg, insights.refresh_if_stale(cfg))
+    ideas = writer.brainstorm(args.count, history.recent_topics())
+    for i, idea in enumerate(ideas, 1):
+        print(f"{i:>2}. [{idea.format}] {idea.topic}  ({idea.pillar})\n      {idea.angle}")
+    if not args.no_queue:
+        n = Pipeline.queue_ideas(ideas)
+        print(f"\nAdded {n} ideas to topics.txt; the next videos will use them in order.")
+    return 0
+
+
+def cmd_schedule(args) -> int:
+    """Upload rendered videos now, each set to go public at its own future slot (YouTube publishes them)."""
+    from autotube import history
+    from autotube.pipeline import Pipeline
+
+    times = sorted(dt.datetime.strptime(t.strip(), "%H:%M").time() for t in args.times.split(",") if t.strip())
+    if not times:
+        print("Give at least one time, e.g. --times 12:00,19:00", file=sys.stderr)
+        return 1
+    day = dt.datetime.strptime(args.start, "%Y-%m-%d").date() if args.start else dt.date.today() + dt.timedelta(days=1)
+    pipe = Pipeline()
+    earliest = dt.datetime.now() + dt.timedelta(minutes=30)  # YouTube needs publish times in the future
+    slots = (dt.datetime.combine(day + dt.timedelta(days=d), t) for d in range(3650) for t in times)
+    failures = 0
+    for vid in args.ids:
+        row = history.get(vid)
+        if not row or row["status"] != "rendered":
+            print(f"#{vid}: skipped (status: {row['status'] if row else 'not found'})")
+            continue
+        when = next(s for s in slots if s > earliest)
+        publish_at = when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            yid = pipe.upload_existing(vid, privacy="private", publish_at=publish_at)
+            print(f"#{vid} {row['title']}\n     https://youtu.be/{yid}  goes public {when:%a %d %b %H:%M}")
+        except Exception as exc:
+            failures += 1
+            history.update(vid, error=f"Scheduling failed: {exc}"[:2000])  # not auto-retried (it would publish now)
+            print(f"#{vid}: scheduling failed: {exc}", file=sys.stderr)
+    return 1 if failures else 0
+
+
+def cmd_export(args) -> int:
+    from autotube import history
+    from autotube.pipeline import Pipeline
+
+    pipe = Pipeline()
+    count = 0
+    for row in reversed(history.recent(500)):
+        if row["status"] in ("rendered", "uploaded"):
+            path = pipe.export_video(row["id"])
+            if path:
+                count += 1
+                print(f"  {path.name}")
+    print(f"{count} videos are in {pipe.videos_folder()}")
+    return 0
+
+
+def cmd_list(args) -> int:
+    from autotube import history
+
+    history.init()
+    for row in history.recent(args.limit):
+        yt = f" https://youtu.be/{row['youtube_id']}" if row.get("youtube_id") else ""
+        print(f"#{row['id']:<4} {row['status']:<9} {row['format']:<5} {(row.get('created_at') or '')[:16]}  "
+              f"{row.get('title') or row.get('topic') or ''}{yt}")
+    return 0
+
+
+def cmd_voices(args) -> int:
+    from autotube.tts import list_voices
+
+    for v in list_voices(args.lang):
+        print(f"{v['ShortName']:<40} {v.get('Gender', ''):<7} {', '.join(v.get('VoiceTag', {}).get('VoicePersonalities', []))}")
+    return 0
+
+
+def cmd_doctor(args) -> int:
+    from autotube import uploader
+    from autotube.config import load_config, resolve
+    from autotube.llm import provider_of, writer_status
+    from autotube.utils import data_home, find_tool, font_family_name, run
+
+    cfg = load_config()
+    ok = True
+
+    def line(good: bool, label: str, detail: str = "", required: bool = True):
+        nonlocal ok
+        mark = "OK  " if good else ("MISS" if required else "--  ")
+        if required and not good:
+            ok = False
+        print(f"[{mark}] {label}{(': ' + detail) if detail else ''}")
+
+    print(f"Python {sys.version.split()[0]} | data folder: {data_home()}")
+    try:
+        ff = find_tool("ffmpeg")
+        filters = run([ff, "-hide_banner", "-filters"]).stdout
+        line(True, "FFmpeg", ff)
+        line(" subtitles " in filters, "FFmpeg caption support (libass)")
+    except FileNotFoundError as exc:
+        line(False, "FFmpeg", str(exc))
+    writer_ok, writer_name = writer_status(cfg)
+    key_name = "GEMINI_API_KEY" if provider_of(cfg) == "gemini" else "ANTHROPIC_API_KEY"
+    line(writer_ok, f"AI writer: {writer_name}", f"{key_name} in .env (needed for real videos)")
+    footage = [p for p in ("PEXELS_API_KEY", "PIXABAY_API_KEY") if os.environ.get(p, "").strip()]
+    line(bool(footage), "Stock footage key", ", ".join(footage) or "add PEXELS_API_KEY and/or PIXABAY_API_KEY",
+         required=False)
+    for key in ("captions", "thumbnail"):
+        path = resolve(cfg[key]["font_file"])
+        line(path.is_file(), f"{key.title()} font", f"{path.name} ({font_family_name(path) or 'unreadable'})"
+             if path.is_file() else f"{path} missing; Windows fonts will be used", required=False)
+    music_dir = resolve(cfg["music"]["folder"])
+    tracks = [p for p in music_dir.glob("**/*") if p.suffix.lower() in {".mp3", ".m4a", ".wav", ".ogg"}] \
+        if music_dir.exists() else []
+    line(bool(tracks), "Background music", f"{len(tracks)} tracks in {music_dir}", required=False)
+    line(uploader.CLIENT_SECRET.exists(), "YouTube OAuth client", str(uploader.CLIENT_SECRET), required=False)
+    line(uploader.is_authorized(), "YouTube connected",
+         (uploader.channel_name() or "yes") if uploader.is_authorized()
+         else "click 'Connect YouTube' in the dashboard (or run: autotube auth)", required=False)
+    if cfg["voice"].get("provider", "edge") == "edge":
+        try:
+            from autotube.tts import list_voices
+
+            names = {v["ShortName"] for v in list_voices("")}
+            line(cfg["voice"]["name"] in names, "Voice", cfg["voice"]["name"])
+        except Exception as exc:
+            line(False, "Edge voice service", f"unreachable ({exc})")
+    print("\nReady." if ok else "\nFix the MISS items above, then run doctor again.")
+    return 0 if ok else 1
+
+
+def cmd_backup(args) -> int:
+    from autotube.transfer import backup
+
+    path = backup()
+    print(f"Video history copied to {path}" if path else "No video history yet.")
+    return 0
+
+
+def cmd_restore(args) -> int:
+    from autotube.transfer import restore
+
+    print({"restored": "Brought your video history from the backup folder.",
+           "kept": "This computer already has a video history, so it was kept.",
+           "none": "No video history to bring (the backup folder is empty)."}[restore()])
+    return 0
+
+
+def cmd_install_startup(args) -> int:
+    from autotube.autopilot import install_startup
+
+    print(f"Autopilot will start silently at every Windows login.\nShortcut: {install_startup()}")
+    return 0
+
+
+def cmd_uninstall_startup(args) -> int:
+    from autotube.autopilot import uninstall_startup
+
+    print("Removed." if uninstall_startup() else "Nothing to remove.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="autotube", description="Autonomous YouTube video studio")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    m = sub.add_parser("make", help="make one or more videos now")
+    m.add_argument("--format", "-f", choices=["short", "long"], default="short")
+    m.add_argument("--topic", "-t")
+    m.add_argument("--pillar", help="content pillar name (default: rotate)")
+    m.add_argument("--count", "-n", type=int, default=1)
+    up = m.add_mutually_exclusive_group()
+    up.add_argument("--upload", dest="upload", action="store_true", default=None)
+    up.add_argument("--no-upload", dest="upload", action="store_false")
+    m.add_argument("--privacy", choices=["private", "unlisted", "public"])
+    m.add_argument("--publish-at", help='schedule going public, local time "YYYY-MM-DD HH:MM"')
+    m.add_argument("--demo", action="store_true", help="use the built-in sample script (no AI key needed)")
+    m.add_argument("--style", choices=["footage", "animated"],
+                   help="Shorts only: footage = narration over real footage; animated = a drawn 'what if' story "
+                        "(default: config). Long videos are always footage.")
+    m.add_argument("--script", help="render an existing script.json (e.g. one you edited) instead of writing a new one")
+    m.set_defaults(func=cmd_make)
+
+    ap = sub.add_parser("autopilot", help="run the schedule from config.yaml forever")
+    ap.add_argument("--handover", action="store_true", help=argparse.SUPPRESS)  # restarted for a new version
+    ap.set_defaults(func=cmd_autopilot)
+
+    d = sub.add_parser("dashboard", help="open the web dashboard")
+    d.add_argument("--port", type=int, default=8765)
+    d.add_argument("--no-browser", action="store_true")
+    d.set_defaults(func=cmd_dashboard)
+
+    a = sub.add_parser("app", help="open AutoTube Studio in its own window (what the Desktop icon runs)")
+    a.add_argument("--reopen", action="store_true", help=argparse.SUPPRESS)  # restarted for a new version
+    a.add_argument("--autopilot-on", action="store_true", help=argparse.SUPPRESS)  # its switch was on
+    a.set_defaults(func=cmd_app)
+    sub.add_parser("install-app", help="create the AutoTube Studio icon on the Desktop and in the Start menu"
+                   ).set_defaults(func=cmd_install_app)
+
+    sub.add_parser("auth", help="connect your YouTube channel").set_defaults(func=cmd_auth)
+
+    u = sub.add_parser("upload", help="upload a rendered video by its library id")
+    u.add_argument("id", type=int)
+    u.add_argument("--privacy", choices=["private", "unlisted", "public"])
+    u.add_argument("--publish-at")
+    u.set_defaults(func=cmd_upload)
+
+    sub.add_parser("learn", help="study the channel's videos and stats (topics, formats, what gets views)"
+                   ).set_defaults(func=cmd_learn)
+
+    ide = sub.add_parser("ideas", help="brainstorm new topics based on the channel profile and queue them")
+    ide.add_argument("--count", "-n", type=int, default=10)
+    ide.add_argument("--no-queue", action="store_true", help="only print the ideas")
+    ide.set_defaults(func=cmd_ideas)
+
+    sch = sub.add_parser("schedule", help="upload videos now, set to go public at daily time slots")
+    sch.add_argument("ids", type=int, nargs="+", help="library ids, in publishing order (see: autotube list)")
+    sch.add_argument("--times", default="12:00,19:00", help="local publish times per day (default 12:00,19:00)")
+    sch.add_argument("--start", help="first day YYYY-MM-DD (default: tomorrow)")
+    sch.set_defaults(func=cmd_schedule)
+
+    sub.add_parser("export", help="copy all finished videos to the Desktop videos folder").set_defaults(func=cmd_export)
+
+    ls = sub.add_parser("list", help="list recent videos")
+    ls.add_argument("--limit", type=int, default=30)
+    ls.set_defaults(func=cmd_list)
+
+    v = sub.add_parser("voices", help="list available voices")
+    v.add_argument("--lang", default="en-")
+    v.set_defaults(func=cmd_voices)
+
+    sub.add_parser("doctor", help="check the setup").set_defaults(func=cmd_doctor)
+    sub.add_parser("backup", help="copy the video history into backup\\ (for another computer)"
+                   ).set_defaults(func=cmd_backup)
+    sub.add_parser("restore", help="new computer: bring the video history from backup\\"
+                   ).set_defaults(func=cmd_restore)
+    sub.add_parser("install-startup", help="start autopilot at Windows login").set_defaults(func=cmd_install_startup)
+    sub.add_parser("uninstall-startup", help="remove the login autopilot").set_defaults(func=cmd_uninstall_startup)
+
+    args = p.parse_args(argv)
+    try:
+        return args.func(args)
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

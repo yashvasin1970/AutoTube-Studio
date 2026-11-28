@@ -1,0 +1,22 @@
+# Secrets and logins: never upload
+.env
+credentials/
+
+# Videos and personal data
+output/
+AutoTube Videos/
+backup/
+shared/
+topics.txt
+topics-backup*.txt
+
+# Music tracks are licensed for use in videos, not for re-publishing (add your own to assets/music)
+assets/music/*
+!assets/music/.gitkeep
+
+# Local tool and Python files
+.claude/
+__pycache__/
+*.pyc
+.venv/
+*.log

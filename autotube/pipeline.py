@@ -1,0 +1,1343 @@
+"""End-to-end job: topic -> research -> script -> voice -> footage -> captions -> render -> upload."""
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import hashlib
+import json
+import logging
+import os
+import random
+import re
+import shutil
+import time
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from . import computers, history, insights, pause, transfer, uploader, visualcheck
+from .captions import align, build_ass
+from .config import load_config, resolve
+from .demo import demo_script
+from .llm import (ScriptWriter, VideoScript, clean_hook, clean_post, clean_script, missing_key_message,
+                  writer_status)
+from .making import Making
+from .media import Clip, ShotRequest, StockFootage, credits, subject_score
+from .render import FPS, Shot, grab_frame, plan_shots, render_video
+from .thumbnail import make_thumbnail
+from .tts import Narration, prune_cache, synthesize
+from .utils import (OUTPUT_DIR, ROOT, data_home, desktop_dir, fmt_timestamp, font_family_name,
+                    is_temporary_error, log, safe_filename, slugify, stay_awake)
+
+ProgressFn = Callable[[str, float], None]  # (message, overall progress 0..1)
+
+MUSIC_EXTS = {".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac"}
+WINDOWS_CAPTION_FONTS = [r"C:\Windows\Fonts\ariblk.ttf", r"C:\Windows\Fonts\impact.ttf",
+                         r"C:\Windows\Fonts\arialbd.ttf"]
+TOPICS_FILE = ROOT / "topics.txt"
+_RESEARCH_HEADER = re.compile(r"#\s*(?:Daily|Weekly) topic research\s+(\d{4}-\d{2}-\d{2})", re.IGNORECASE)
+
+
+def parse_queue_line(line: str) -> tuple[str | None, str, str, str | None] | None:
+    """One topics.txt line, like "short: Topic || optional angle || optional pillar", as
+    (format, topic, angle, pillar name). The format is None when the line has no "short:"/"long:"
+    prefix (it then suits both). None for comments and blank lines."""
+    text = line.strip()
+    if not text or text.startswith("#"):
+        return None
+    fmt = None
+    prefix, _, rest = text.partition(":")
+    if prefix.lower() in ("short", "long") and rest.strip():
+        fmt, text = prefix.lower(), rest.strip()
+    parts = [p.strip() for p in text.split("||")]
+    if not parts[0]:
+        return None
+    return fmt, parts[0], parts[1] if len(parts) > 1 else "", (parts[2] if len(parts) > 2 else "") or None
+
+
+def read_queue() -> tuple[list[dict], str | None]:
+    """The topics waiting in topics.txt, in the order they get used, and the date (YYYY-MM-DD) of the
+    latest weekly topic research noted there, if any. Changes nothing."""
+    try:
+        lines = TOPICS_FILE.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        return [], None
+    topics, research = [], []
+    for line in lines:
+        parsed = parse_queue_line(line)
+        if parsed:
+            fmt, topic, angle, pillar = parsed
+            topics.append({"format": fmt, "topic": topic, "angle": angle, "pillar": pillar})
+        elif m := _RESEARCH_HEADER.match(line.strip()):
+            research.append(m.group(1))
+    return topics, max(research, default=None)
+
+
+def queue_line(fmt: str, topic: str, angle: str = "", pillar: str | None = None) -> str:
+    """A topic as a topics.txt line (see parse_queue_line)."""
+    def clean(text) -> str:
+        return " ".join(str(text or "").replace("||", "|").split())
+    return f"{fmt}: {clean(topic)} || {clean(angle)} || {clean(pillar)}"
+
+
+def put_back(line: str) -> bool:
+    """Insert a topics.txt line above the first queued topic, so it's used next.
+    False when that topic is already queued."""
+    new = parse_queue_line(line)
+    if not new:
+        return False
+    try:
+        lines = TOPICS_FILE.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        lines = []
+    for old in filter(None, map(parse_queue_line, lines)):
+        if old[1].casefold() == new[1].casefold() and (old[0] == new[0] or None in (old[0], new[0])):
+            return False
+    first = next((i for i, text in enumerate(lines) if parse_queue_line(text)), len(lines))
+    lines.insert(first, line.strip())
+    TOPICS_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
+
+
+CUT_OFF = "Stopped before it finished (the app or PC was closed, or it got stuck)."
+# Failures that have nothing to do with the topic, besides the busy or offline services of is_temporary_error.
+_NOT_THE_TOPIC = ("daily limit", "Stopped before it finished", "tries again later", "retries later",
+                  "API key", "config.yaml")
+
+
+def blames_topic(err) -> bool:
+    """Could the topic itself be why a video failed? Not when an online service was busy or offline,
+    a daily limit was used up, a setup problem got in the way or the app was closed.
+    `err` is the exception or its saved text."""
+    return not (is_temporary_error(err) or any(hint in str(err or "") for hint in _NOT_THE_TOPIC))
+
+
+# A video that stops before the end (the voice service failed, the PC was shut down...) continues where
+# it left off on its next try: same script, and the voice lines, footage plan and shots it finished.
+RESUME_DAYS = 3  # how long a stopped video's work folder is kept for that
+# When Google's AI is too busy to check the footage, wait and ask again (1, 3, then 5 minutes) before giving up:
+# unchecked footage is how a WWII museum ship ended up on the cover of a BrahMos video.
+CHECK_RETRY_WAITS = (60, 180, 300)
+
+
+def _alive(pid: int) -> bool:
+    """Is that process still running? A "running" video whose maker is gone was cut off."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it exists
+        try:
+            code = wintypes.DWORD()
+            return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _clip_dict(clip: Clip | None) -> dict | None:
+    return None if clip is None else {**dataclasses.asdict(clip), "path": str(clip.path) if clip.path else None}
+
+
+def _clip_from(data: dict | None) -> Clip | None:
+    if not data:
+        return None
+    known = {f.name for f in dataclasses.fields(Clip)}
+    clip = Clip(**{k: v for k, v in data.items() if k in known})
+    if clip.path and not str(clip.path).startswith("http"):
+        clip.path = Path(clip.path)
+    return clip
+
+
+def video_link(fmt: str | None, youtube_id: str | None) -> str | None:
+    if not youtube_id:
+        return None
+    return f"https://youtube.com/shorts/{youtube_id}" if fmt == "short" else f"https://youtu.be/{youtube_id}"
+
+
+def fallback_post(script: VideoScript) -> str:
+    """A channel post for scripts written before posts existed (or when the AI left it empty)."""
+    first = script.scenes[0].narration if script.scenes else ""
+    return "\n\n".join(p for p in (script.title, first, "What do you think? Tell us in the comments.") if p)
+
+
+def compose_post(body: str, hashtags: list[str], fmt: str | None, youtube_id: str | None) -> str:
+    """The channel post exactly as it gets pasted: its words, the video's link and up to 3 hashtags."""
+    body = (body or "").strip()
+    if not body:
+        return ""
+    link = video_link(fmt, youtube_id)
+    watch = "Watch the Short" if fmt == "short" else "Watch the full video"
+    parts = [body, f"▶ {watch}: {link}" if link else "▶ (The video's link goes here once it's on YouTube.)"]
+    tags = " ".join(f"#{h}" for h in hashtags[:3] if h)
+    if tags:
+        parts.append(tags)
+    return "\n\n".join(parts)
+
+
+def _export_text(meta: dict, post: str) -> str:
+    """The .txt next to a video in the Desktop videos folder."""
+    text = (f"TITLE\n{meta['title']}\n\nDESCRIPTION\n{meta['description']}\n\n"
+            f"TAGS\n{', '.join(meta.get('tags', []))}\n")
+    if meta.get("title_options"):
+        text += ("\nOTHER TITLES TO TEST (YouTube Studio > the video > Test & compare: YouTube shows each to some "
+                 "viewers and keeps the one watched most)\n" + "\n".join(meta["title_options"]) + "\n")
+    related = meta.get("related_video")
+    if related:
+        text += (f"\nRELATED VIDEO (in the YouTube app or Studio, edit this Short and add it as its related video)\n"
+                 f"{related['title']}\n{related['url']}\n")
+    if "related_video" in meta:  # a Short
+        text += ("\nCOVER (in the YouTube app, edit this Short, tap the thumbnail and slide to the very last frame: "
+                 "it's the designed thumbnail)\n")
+    if post:
+        text += f"\nCHANNEL POST (paste it on your channel's Posts tab, with the post picture)\n{post}\n"
+    return text
+
+
+_STOPWORDS = set("the a an of to in on for and or is are was were why how what who which with its it this that by from "
+                 "at as be can could does did do just your you vs than into over under after before really so".split())
+
+
+def _keywords(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    return {w[:-1] if len(w) > 4 and w.endswith("s") else w for w in words if len(w) > 2 and w not in _STOPWORDS}
+
+
+def related_long_video(about: str, pillar: str | None) -> dict | None:
+    """The channel's long video that best matches a Short (shared keywords, then same pillar, then newest), to link
+    as the Short's "Related video". None if no long video is on YouTube yet."""
+    want = _keywords(about)
+    best = None
+    rows = list(history.recent(400))
+    try:  # two computers: the long videos are often made on the other one
+        rows += computers.other_videos()
+    except Exception as exc:
+        log.debug("Couldn't read the other computers' videos: %s", exc)
+    for row in rows:
+        if row.get("format") != "long" or row.get("status") != "uploaded" or not row.get("youtube_id"):
+            continue
+        score = len(want & _keywords(f"{row.get('title') or ''} {row.get('topic') or ''}"))
+        key = (score, row.get("pillar") == pillar, row.get("created_at") or "")
+        if best is None or key > best[0]:
+            best = (key, row)
+    if not best:
+        return None
+    row = best[1]
+    return {"title": row.get("title") or row.get("topic") or "Long video", "youtube_id": row["youtube_id"],
+            "url": f"https://youtu.be/{row['youtube_id']}"}
+
+
+@dataclass
+class JobOptions:
+    fmt: str = "short"
+    topic: str | None = None
+    pillar: str | None = None
+    upload: bool | None = None       # None = follow config.yaml
+    privacy: str | None = None
+    publish_at: str | None = None    # RFC3339 UTC, schedules the video to go public
+    demo: bool = False
+    script_path: str | None = None   # render an existing (possibly hand-edited) script.json
+    origin: str = ""                 # "autopilot" or "you", shown in the studio's making-of
+    style: str | None = None         # Shorts: "footage" or "animated" (a drawn "what if" story); None = config.
+                                     # Long videos are always footage.
+
+
+class Pipeline:
+    def __init__(self, cfg: dict | None = None, on_progress: ProgressFn | None = None):
+        self.cfg = cfg or load_config()
+        self.progress = on_progress or (lambda msg, frac: None)
+        self._mk: Making | None = None  # the making-of of the video being made
+        history.init()
+
+    # ---------------------------------------------------------------- helpers
+
+    def _report(self, msg: str, frac: float) -> None:
+        self.progress(msg, frac)
+        if self._mk:
+            self._mk.progress(msg, frac)
+
+    def _step(self, msg: str, frac: float) -> None:
+        # The Pause button: a new step only starts once video making is resumed (nothing is cut off mid-step)
+        pause.wait_if_paused(lambda: self._report(f"Paused before: {msg}. Press Resume to carry on.", frac))
+        log.info(msg)
+        self._report(msg, frac)
+
+    def _choose_pillar(self, wanted: str | None, fmt: str) -> dict:
+        pillars = self.cfg["channel"]["pillars"]
+        if wanted:
+            for p in pillars:
+                if wanted.lower() in p["name"].lower():
+                    return p
+            log.warning("Pillar %r not found in config; picking automatically.", wanted)
+        last = history.pillar_last_used(fmt)
+        # Least recently used pillar first (never-used pillars win).
+        return min(pillars, key=lambda p: last.get(p["name"], ""))
+
+    @staticmethod
+    def _pop_queue(fmt: str) -> tuple[str, str, str | None, str] | None:
+        """Take the next topic for `fmt` out of topics.txt (line format: see parse_queue_line).
+        Returns (topic, angle, pillar name, the line itself)."""
+        if not TOPICS_FILE.exists():
+            return None
+        lines = TOPICS_FILE.read_text(encoding="utf-8-sig").splitlines()
+        for i, line in enumerate(lines):
+            parsed = parse_queue_line(line)
+            if not parsed or parsed[0] not in (None, fmt):
+                continue
+            _, topic, angle, pillar = parsed
+            del lines[i]
+            TOPICS_FILE.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+            log.info("Using queued topic from topics.txt: %s", topic)
+            return topic, angle, pillar, line.strip()
+        return None
+
+    @staticmethod
+    def _give_back(vid: int, line: str, err) -> str | None:
+        """A video that failed returns its topic to the top of topics.txt, so the next try makes the same
+        video. A topic that has now failed twice for a reason that may be its own (see blames_topic) is
+        dropped instead, so one bad topic can't block the list. Returns "back", "dropped" or None."""
+        try:
+            topic = (parse_queue_line(line) or (None, line))[1]
+            if blames_topic(err) and any(
+                    r["id"] != vid and r.get("status") == "failed" and r.get("topic_line") == line
+                    and blames_topic(r.get("error")) for r in history.recent(300)):
+                log.warning("Dropped the topic %r: it failed twice, so it may be the problem.", topic)
+                return "dropped"
+            if put_back(line):
+                log.info("Put the topic back at the top of topics.txt, so the next try makes the same video: %s",
+                         topic)
+                return "back"
+        except Exception as exc:  # never hide the video's own error
+            log.warning("Couldn't put the topic back in topics.txt: %s", exc)
+        return None
+
+    @staticmethod
+    def queue_ideas(ideas: list) -> int:
+        """Append brainstormed ideas to topics.txt so the autopilot uses them first."""
+        path = TOPICS_FILE
+        existing = path.read_text(encoding="utf-8") if path.exists() else ""
+        new_lines = [f"{i.format}: {i.topic} || {i.angle} || {i.pillar}" for i in ideas]
+        sep = "" if not existing or existing.endswith("\n") else "\n"
+        path.write_text(existing + sep + "\n".join(new_lines) + "\n", encoding="utf-8")
+        return len(new_lines)
+
+    def _caption_font(self, key: str = "captions") -> Path | None:
+        path = resolve(self.cfg[key].get("font_file", ""))
+        if path.is_file():
+            return path
+        for f in WINDOWS_CAPTION_FONTS:
+            if Path(f).is_file():
+                return Path(f)
+        return None
+
+    def _pick_music(self, rng: random.Random) -> Path | None:
+        mcfg = self.cfg["music"]
+        if not mcfg.get("enabled"):
+            return None
+        folder = resolve(mcfg.get("folder", "assets/music"))
+        tracks = sorted(p for p in folder.glob("**/*") if p.suffix.lower() in MUSIC_EXTS) if folder.exists() else []
+        return rng.choice(tracks) if tracks else None
+
+    @staticmethod
+    def _chapters(script: VideoScript, narration: Narration) -> list[str]:
+        marks: list[tuple[float, str]] = []
+        for i, scene in enumerate(script.scenes):
+            if scene.chapter:
+                marks.append((0.0 if not marks else narration.scene_spans[i][0], scene.chapter))
+        if not marks:
+            return []
+        marks[0] = (0.0, marks[0][1])
+        kept = [marks[0]]
+        for t, name in marks[1:]:
+            if t - kept[-1][0] >= 10:
+                kept.append((t, name))
+        while len(kept) > 1 and narration.duration - kept[-1][0] < 10:
+            kept.pop()
+        if len(kept) < 3:
+            return []
+        return [f"{fmt_timestamp(t)} {name}" for t, name in kept]
+
+    def _follow_card(self, fmt: str, pillar: dict, duration: float) -> tuple[float, float, str] | None:
+        """growth.follow_card: a Short's last seconds show "FOLLOW FOR ..." (the pillar's follow_text). Shown only,
+        never spoken, so the last line still loops back into the first."""
+        gcfg = self.cfg.get("growth") or {}
+        text = (pillar or {}).get("follow_text") or gcfg.get("follow_text") or ""
+        if fmt != "short" or not gcfg.get("follow_card", True) or not text or duration < 8:
+            return None
+        seconds = float(gcfg.get("follow_seconds", 2.5))
+        return (round(duration - seconds, 2), round(duration, 2), text)
+
+    def _subscribe_line(self) -> str:
+        """growth.subscribe_link: a link that opens the channel with YouTube's subscribe box already showing."""
+        if not (self.cfg.get("growth") or {}).get("subscribe_link", True):
+            return ""
+        try:
+            url = uploader.subscribe_url()
+        except Exception as exc:
+            log.debug("No subscribe link this time: %s", exc)
+            return ""
+        return f"New stories every day. Subscribe in one tap: {url}" if url else ""
+
+    def _metadata(self, script: VideoScript, fmt: str, pillar: dict, narration: Narration,
+                  clips: list, sources: list[dict]) -> dict:
+        parts = [script.description.strip(), self._subscribe_line()]
+        if fmt == "long":
+            chapters = self._chapters(script, narration)
+            if chapters:
+                parts.append("Chapters:\n" + "\n".join(chapters))
+        if sources:
+            parts.append("Sources:\n" + "\n".join(f"- {s['title']}: {s['url']}" for s in sources[:5]))
+        footage = credits(clips)
+        if footage:
+            more = " and others" if len(footage) > 10 else ""
+            parts.append("Footage: " + ", ".join(footage[:10]) + more + ".")
+        parts.append("Narrated with a synthetic voice.")
+        tags = [f"#{h}" for h in script.hashtags]
+        if fmt == "short":
+            tags = ["#Shorts"] + tags
+        parts.append(" ".join(tags))
+        return {
+            "title": script.title,
+            "description": "\n\n".join(p for p in parts if p),
+            "tags": script.tags,
+            "category_id": pillar.get("category_id", 27),
+            "language": self.cfg["channel"].get("language", "en"),
+        }
+
+    # ---------------------------------------------------------------- main job
+
+    def run(self, opts: JobOptions) -> dict:
+        """Make one video (see _run). The PC is kept from sleeping until it's done (autopilot.stay_awake)."""
+        with stay_awake(bool(self.cfg.get("autopilot", {}).get("stay_awake", True))):
+            return self._run(opts)
+
+    def _run(self, opts: JobOptions) -> dict:
+        fmt = opts.fmt
+        if fmt not in ("short", "long"):
+            raise ValueError("format must be 'short' or 'long'")
+        if not opts.demo and not opts.script_path and not writer_status(self.cfg)[0]:
+            raise RuntimeError(missing_key_message(self.cfg))  # setup problem, not a failed job
+        fcfg = self.cfg["formats"][fmt]
+        width, height = int(fcfg["width"]), int(fcfg["height"])
+        style = (opts.style or fcfg.get("style") or "footage").lower()
+        if fmt != "short":
+            style = "footage"  # the animated "what if" style is for Shorts only (the user's choice, 25 Nov 2026)
+        animated = style == "animated"
+        rng = random.Random()
+        seed = rng.randrange(1_000_000)
+        now = dt.datetime.now()
+        vid = history.add(created_at=now.isoformat(timespec="seconds"), format=fmt, status="running",
+                          topic=opts.topic, pid=os.getpid())
+        job_log = data_home() / "logs" / f"job_{vid}.log"
+        handler = logging.FileHandler(job_log, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-7s %(message)s", "%H:%M:%S"))
+        log.addHandler(handler)
+        folder: Path | None = None
+        workdir: Path | None = None
+        topic_line: str | None = None  # a queued or AI-picked topic, given back if this video fails
+        earlier: dict | None = None    # a try of this video that stopped before the end: continued, not redone
+        succeeded = False
+        mk = self._mk = Making(vid, fmt, opts.origin)
+        try:
+            log.info("=== Job %d: %s video ===", vid, fmt)
+            mk.step("topic")
+            pillar = self._choose_pillar(opts.pillar, fmt)
+            history.update(vid, pillar=pillar["name"])
+
+            # 1-3. topic, research and script ---------------------------------
+            sources: list[dict] = []
+            notes, angle, topic = "", "", opts.topic
+            if opts.script_path:
+                self._step(f"Using the script from {opts.script_path}", 0.05)
+                saved = json.loads(Path(opts.script_path).read_text(encoding="utf-8"))
+                if saved.get("pillar"):
+                    pillar = self._choose_pillar(saved["pillar"], fmt)
+                    history.update(vid, pillar=pillar["name"])
+                script = clean_script(VideoScript(**saved.get("script", saved)), pillar)
+                topic = topic or saved.get("topic") or script.title
+                angle = saved.get("angle", "")
+                sources = saved.get("sources", [])
+                mk.set(topic=topic, angle=angle, pillar=pillar["name"])
+                mk.step("topic", "done", "From a saved script")
+                mk.step("research", "skipped", "Not needed: the script is already written")
+            elif opts.demo:
+                self._step("Demo mode: using the built-in sample script", 0.05)
+                script = demo_script(fmt)
+                topic = topic or "Octopus facts (demo)"
+                mk.set(topic=topic, pillar=pillar["name"])
+                mk.step("topic", "done", "Demo mode")
+                mk.step("research", "skipped", "Demo mode")
+            else:
+                # What this channel's audience responds to (re-learned about once a week).
+                profile = insights.refresh_if_stale(self.cfg)
+                writer = ScriptWriter(self.cfg, profile)
+                log.info("Script writer: %s%s", writer.name, " (using the channel profile)" if profile else "")
+                came_from = ("Set in the autopilot schedule" if opts.origin == "autopilot" else "Typed by you") \
+                    if topic else ""
+                if not topic:
+                    queued = self._pop_queue(fmt)
+                    if queued:
+                        topic, angle, queued_pillar, topic_line = queued
+                        came_from = "From your topic list"
+                        if queued_pillar:
+                            pillar = self._choose_pillar(queued_pillar, fmt)
+                            history.update(vid, pillar=pillar["name"])
+                if not topic:
+                    self._step(f"Picking a fresh {pillar['name']} topic", 0.02)
+                    idea = writer.pick_topic(pillar, fmt, history.recent_topics())
+                    topic, angle = idea.topic, idea.angle
+                    topic_line = queue_line(fmt, topic, angle, pillar["name"])
+                    came_from = "Picked by the AI"
+                log.info("Topic: %s%s", topic, f" ({angle})" if angle else "")
+                history.update(vid, topic=topic, topic_line=topic_line)
+                earlier = self._stopped_try(fmt, topic_line, vid) if topic_line else None
+                if earlier:  # continue the stopped try: its script, voice lines, footage and shots are reused
+                    saved = earlier["saved"]
+                    if saved.get("pillar"):
+                        pillar = self._choose_pillar(saved["pillar"], fmt)
+                        history.update(vid, pillar=pillar["name"])
+                    script = clean_script(VideoScript(**saved["script"]), pillar)
+                    angle = saved.get("angle") or angle
+                    notes, sources = saved.get("research_notes") or "", saved.get("sources") or []
+                    history.update(earlier["id"], error=f"{earlier.get('error') or ''} Continued as #{vid}.".strip())
+                    log.info("Continuing #%d from where it stopped: same script, and what it finished is reused",
+                             earlier["id"])
+                    came_from = f"{came_from}; continuing video #{earlier['id']} where it stopped".lstrip("; ")
+                mk.set(topic=topic, angle=angle, pillar=pillar["name"])
+                mk.step("topic", "done", came_from)
+                if earlier:
+                    mk.step("research", "skipped", "Done in the earlier try")
+                elif self.cfg["llm"].get("research"):
+                    mk.step("research")
+                    self._step("Researching and fact-checking with web search", 0.05)
+                    try:
+                        notes, sources = writer.research(topic, angle)
+                        mk.step("research", "done", f"{len(sources)} sources checked" if sources
+                                else "Done: no new facts found")
+                    except Exception as exc:
+                        log.warning("Research step failed (%s); writing from model knowledge only.", exc)
+                        mk.step("research", "skipped", "Web search unavailable: written from the AI's own knowledge")
+                else:
+                    mk.step("research", "skipped", "Off")
+                mk.step("script")
+                if not earlier:
+                    self._step("Writing the script", 0.12)
+                    script = writer.write_script(topic, angle, pillar, fmt, notes, style=style)
+            log.info("Script: %r, %d scenes, %d words", script.title, len(script.scenes), script.word_count())
+            mk.set(title=script.title, ranking_title=script.ranking_title, words=script.word_count(),
+                   scenes=[{"text": s.narration, "rank": s.rank, "label": s.rank_label} for s in script.scenes])
+            mk.step("script", "done", f"{len(script.scenes)} scenes, {script.word_count()} words")
+
+            stamp = now.strftime("%Y-%m-%d_%H%M")
+            folder = OUTPUT_DIR / f"{stamp}_{fmt}_{slugify(script.title or topic or 'video')}"
+            if earlier and earlier.get("folder") and Path(earlier["folder"]).is_dir():
+                folder = Path(earlier["folder"])  # the stopped try's folders, with the work it finished
+            folder.mkdir(parents=True, exist_ok=True)
+            workdir = data_home() / "work" / folder.name
+            workdir.mkdir(parents=True, exist_ok=True)
+            (folder / "script.json").write_text(json.dumps({
+                "topic": topic, "angle": angle, "pillar": pillar["name"], "format": fmt,
+                "script": script.model_dump(), "sources": sources, "research_notes": notes,
+            }, indent=2, ensure_ascii=False), encoding="utf-8")
+            history.update(vid, title=script.title, folder=str(folder))
+
+            # 4. voiceover -------------------------------------------------------
+            mk.step("voice")
+            self._step("Recording the voiceover", 0.2)
+            narration = synthesize([s.narration for s in script.scenes], workdir, self.cfg, fmt)
+            mk.set(duration=round(narration.duration, 1))
+            mk.step("voice", "done", f"{fmt_timestamp(narration.duration)} of narration")
+
+            # 5. footage ---------------------------------------------------------
+            mk.step("footage")
+            self._step("Finding stock footage", 0.27)
+            shots = plan_shots(narration.scene_spans, [s.visual_queries for s in script.scenes],
+                               float(fcfg.get("shot_seconds", 4)), pillar.get("fallback_visuals") or [],
+                               hook_shot_seconds=float(fcfg.get("hook_shot_seconds") or 0))
+            stock = StockFootage(self.cfg)
+            footage: dict = {"score": 0.0}
+            thumb_pick: int | None = None
+            sfx_path: Path | None = None
+            plan_key = self._plan_key(script, narration, width, height)
+            reused = None if animated else self._load_plan(workdir, plan_key)
+            if animated:  # a drawn "what if" story: every scene is drawn, nothing is searched for
+                from . import animate  # needs numpy: only loaded for animated videos
+                self._step("Drawing the animation", 0.27)
+                spans = narration.scene_spans
+                specs = [s.model_dump() for s in script.scenes]
+                paths = animate.render_scenes(
+                    specs, spans, workdir, width, height, seed,
+                    on_progress=lambda p, msg: self._step(msg, 0.27 + 0.1 * p))
+                shots = []
+                for i, ((a, b), path) in enumerate(zip(spans, paths)):
+                    frames = max(1, round(b * FPS) - round(a * FPS))
+                    shots.append(Shot(a, b, frames, [script.scenes[i].setting or "drawn"], i,
+                                      clip=Clip("anim", str(i), "", width, height, frames / FPS, path=path, kind="anim"),
+                                      offset=0.0,
+                                      punch=script.scenes[i].action in ("shock", "cheer")))  # a zoom on big moments
+                sfx_path = animate.make_sfx(specs, spans, narration.duration, workdir / "sfx.wav")
+                footage = {"score": 1.0, "shots": len(shots), "good": len(shots), "subject_needed": 0,
+                           "subject_shown": 0, "missing": 0, "animated": True}
+                mk.step("footage", "done", f"Drew {len(shots)} animated scenes")
+                mk.step("check", "skipped", "Drawn by AutoTube: nothing to check")
+            elif reused:  # the stopped try already found and AI-checked the footage for this exact voiceover
+                shots, footage, thumb_pick, seed = reused
+                log.info("Reusing the footage and AI check of the earlier try (%d shots)", len(shots))
+                mk.step("footage", "done", f"Reused from the earlier try: {len(shots)} shots")
+                mk.step("check", "done", "Checked in the earlier try")
+            elif stock.enabled:
+                stock.prune()
+                requests_ = [ShotRequest(queries=s.queries, seconds=s.frames / FPS, fallback=s.fallback)
+                             for s in shots]
+                # The video's visual vocabulary (concrete, filmable nouns). Narration is left out on
+                # purpose: generic words like "burns fast" matched barbecue clips by accident.
+                context = " ".join(" ".join(s.visual_queries) for s in script.scenes)
+                footage = stock.fill(requests_, "portrait" if height > width else "landscape",
+                                     min(width, height), seed, context=context)
+                for shot, req in zip(shots, requests_):
+                    shot.clip = req.clip
+                log.info("Footage match: %d of %d shots strong, main subject shown in %d of %d, score %.0f%%",
+                         footage["good"], footage["shots"], footage["subject_shown"], footage["subject_needed"],
+                         footage["score"] * 100)
+                mk.step("footage", "done", f"{footage['good']} of {footage['shots']} shots clearly match the script"
+                        + (f", {footage['missing']} without footage" if footage["missing"] else ""))
+                if self.cfg["visuals"].get("ai_check", True) and not opts.demo and writer_status(self.cfg)[0]:
+                    try:  # the AI looks at a frame of every shot and replaces the ones that don't fit
+                        mk.step("check")
+                        self._step("AI checking every shot", 0.33)
+                        for wait in (*CHECK_RETRY_WAITS, None):  # Google's AI is often busy for a few minutes
+                            try:
+                                visual = visualcheck.check_and_fix(
+                                    shots=shots, requests=requests_, stock=stock, writer=ScriptWriter(self.cfg),
+                                    title=script.title, topic=topic or script.title, fmt=fmt,
+                                    scene_lines=[s.narration for s in script.scenes], context=context,
+                                    orientation="portrait" if height > width else "landscape",
+                                    min_side=min(width, height), seed=seed, workdir=workdir, width=width,
+                                    height=height,
+                                    on_frames=lambda idx: mk.preview_frames(workdir / "check", idx, len(shots)))
+                                break
+                            except Exception as exc:
+                                if wait is None or not is_temporary_error(exc):
+                                    raise
+                                log.info("The AI can't check the footage right now (%s); trying again in %d min",
+                                         str(exc)[:80], wait // 60)
+                                self._step(f"AI busy; checking the footage again in {wait // 60} min", 0.33)
+                                time.sleep(wait)
+                        footage["visual"] = visual
+                        if visual.get("checked"):
+                            footage["score"] = visual["visual_ok"]  # what the AI saw beats tag matching
+                            mk.checked_frames(workdir / "check", len(shots), visual)
+                            swapped = len(visual.get("swapped", []))
+                            mk.step("check", "done", f"Looked at {visual['checked']} shots: "
+                                    + (f"swapped {swapped} that didn't fit" if swapped else "all of them fit"))
+                        else:
+                            mk.step("check", "skipped", "No shots to look at")
+                        thumb_pick = visual.get("best_thumbnail")
+                    except Exception as exc:
+                        log.warning("AI visual check skipped (%s); using the footage as picked.", exc)
+                        swapped = 0
+                        try:  # no AI, but at least no shots too dark to see
+                            swapped = visualcheck.replace_dark(
+                                shots=shots, requests=requests_, stock=stock, context=context,
+                                orientation="portrait" if height > width else "landscape",
+                                min_side=min(width, height), seed=seed, workdir=workdir, width=width, height=height)
+                        except Exception as exc2:
+                            log.warning("Couldn't check the shots for darkness: %s", exc2)
+                        mk.step("check", "skipped", "The AI couldn't look this time; the footage is used as picked"
+                                + (f" (swapped {swapped} too dark to see)" if swapped else ""))
+                else:
+                    mk.step("check", "skipped", "Demo mode" if opts.demo else "Off")
+                if footage["missing"]:
+                    log.warning("%d of %d shots had no matching footage; using backgrounds there.",
+                                footage["missing"], len(shots))
+            else:
+                log.warning("No stock footage source available: using animated backgrounds.")
+                mk.step("footage", "skipped", "No footage key: animated backgrounds instead")
+                mk.step("check", "skipped", "No footage to check")
+            if not reused:  # so a try that stops later can skip all of the above
+                self._save_plan(workdir, plan_key, seed, shots, footage, thumb_pick)
+
+            # 6. captions --------------------------------------------------------
+            style = (fcfg.get("captions") or "none").lower()
+            ass_path = None
+            font_file = self._caption_font("captions")
+            if style not in ("word_pop", "subtitles"):
+                mk.step("captions", "skipped", "Off")
+            if style in ("word_pop", "subtitles"):
+                mk.step("captions")
+                tokens = [align(s.narration, w) for s, w in zip(script.scenes, narration.scene_words)]
+                font_name = (font_family_name(font_file) if font_file else None) or "Arial"
+                ccfg = self.cfg["captions"]
+                # Ranked countdowns: each item's badge shows from its first scene until the next item starts.
+                ranked = [(i, s.rank, s.rank_label) for i, s in enumerate(script.scenes) if s.rank]
+                rank_spans = [(narration.scene_spans[i][0],
+                               narration.scene_spans[ranked[k + 1][0]][0] if k + 1 < len(ranked) else narration.duration,
+                               rank, name) for k, (i, rank, name) in enumerate(ranked)]
+                if rank_spans:
+                    log.info("Ranked countdown %r: badges %s", script.ranking_title,
+                             " ".join(f"#{r}" for _, _, r, _ in rank_spans))
+                # Big opening text for the first scene (the question or problem the video answers).
+                hook_text = script.hook_text or clean_hook(script.thumbnail_text)
+                hook = (max(1.6, min(3.2, narration.scene_spans[0][1])), hook_text) if hook_text else None
+                if hook:
+                    log.info("Opening hook text: %s", hook_text)
+                ass_path = build_ass(tokens, workdir / "captions.ass", style=style, width=width, height=height,
+                                     font_name=font_name, text_color=ccfg.get("text_color", "#FFFFFF"),
+                                     highlight_color=ccfg.get("highlight_color", "#FFE135"),
+                                     words_per_caption=int(fcfg.get("words_per_caption", 3)),
+                                     uppercase=bool(fcfg.get("uppercase_captions", False)),
+                                     ranks=rank_spans, ranking_title=script.ranking_title,
+                                     rank_color=ccfg.get("rank_color", "#E62E2E"), hook=hook,
+                                     follow=self._follow_card(fmt, pillar, narration.duration),
+                                     follow_color=ccfg.get("rank_color", "#E62E2E"),
+                                     # animated Shorts: captions above the figure's head, not across its face
+                                     pop_y=0.545 if animated and height > width else 0.63)
+                badges = f", rank badges #{rank_spans[0][2]} to #{rank_spans[-1][2]}" if rank_spans else ""
+                mk.step("captions", "done", ("Word-by-word captions" if style == "word_pop" else "Subtitles")
+                        + (f', opening text "{hook_text}"' if hook_text else "") + badges)
+
+            # 7. render ----------------------------------------------------------
+            mk.step("render")
+            music = self._pick_music(rng)
+            if music:
+                log.info("Music: %s", music.name)
+            final = folder / "video.mp4"
+            pictures: dict = {}
+
+            def end_card() -> Path:  # Shorts: the thumbnail is also the last frame, to pick as the cover
+                pictures["thumb"] = self._make_pictures(script, shots, workdir, folder, fmt, thumb_pick)
+                return pictures["thumb"]
+
+            render_video(
+                shots=shots, workdir=workdir, narration_wav=narration.wav, total=narration.duration,
+                width=width, height=height, ass_path=ass_path, font_file=font_file, music=music,
+                music_db=float(self.cfg["music"].get("volume_db", -20)), out_path=final, fmt=fmt,
+                on_progress=lambda p, msg: self._report(msg, 0.4 + 0.5 * p), seed=seed,
+                sfx=sfx_path,
+                end_card=end_card if fmt == "short" and fcfg.get("thumbnail_last_frame", True) else None,
+            )
+            mk.step("render", "done", f"{len(shots)} shots, {width}×{height}"
+                    + (f", music: {music.stem}" if music else ""))
+
+            # 8. thumbnail + metadata -------------------------------------------
+            mk.step("thumbnail")
+            self._step("Making the thumbnail", 0.91)
+            mk.rendered_frames(workdir / "shots", shots, FPS, height > width)  # if the AI check made none
+            thumb = pictures.get("thumb") or self._make_pictures(script, shots, workdir, folder, fmt, thumb_pick)
+            meta = self._metadata(script, fmt, pillar, narration, [s.clip for s in shots if s.clip], sources)
+            meta["footage_match"] = footage
+            meta["title_options"] = [t for t in script.title_options if t.strip() and t.strip() != script.title][:4]
+            meta["post_text"] = script.post_text or fallback_post(script)
+            meta["post_hashtags"] = list(script.hashtags[:3])
+            if fmt == "short":  # the long video to link as this Short's "Related video" (set in YouTube)
+                meta["related_video"] = related_long_video(f"{script.title} {topic or ''}", pillar["name"])
+            (folder / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+            (folder / "description.txt").write_text(meta["description"], encoding="utf-8")
+            history.update(vid, status="rendered", video_path=str(final), thumbnail_path=str(thumb),
+                           duration=round(narration.duration, 2), title=meta["title"])
+            mk.set(title=meta["title"], thumbnail=True)
+            mk.step("thumbnail", "done", f'Text: "{script.thumbnail_text}"' if script.thumbnail_text else None)
+            try:
+                if self.write_post(vid):
+                    log.info("Channel post ready (post.txt and post.jpg)")
+            except Exception as exc:
+                log.warning("Couldn't write the channel post: %s", exc)
+            log.info("Video ready: %s (%.1fs)", final, narration.duration)
+            try:
+                placed = self.export_video(vid, move=True)
+                if placed:
+                    final = placed
+                    log.info("Saved to your Desktop: %s", placed)
+            except Exception as exc:  # a full disk or locked file must not fail the video
+                log.warning("Couldn't move the video to the Desktop folder: %s", exc)
+
+            # 9. upload ----------------------------------------------------------
+            do_upload = self.cfg["upload"].get("enabled") if opts.upload is None else opts.upload
+            privacy = opts.privacy or self.cfg["upload"].get("privacy", "private")
+            min_match = float(self.cfg["upload"].get("min_footage_match", 0.6))
+            publish_at, draft_note = opts.publish_at, None
+            if do_upload and not publish_at and not opts.privacy:
+                publish_at = self.short_publish_at(fmt)  # your viewers' busiest time (upload.*_publish_times)
+                if publish_at and footage["score"] < min_match:  # weak footage: a draft to check, not scheduled
+                    draft_note = (f"Not scheduled: only {footage.get('good', 0)} of {footage.get('shots', 0)} shots "
+                                  f"clearly match the script (footage score {footage['score']:.0%}). It's a private "
+                                  "draft: watch it, then publish it in YouTube Studio if it's fine.")
+                    publish_at = None
+            going_public = privacy != "private" or bool(publish_at)  # scheduled = public later
+            skipped = None if do_upload else "Upload is off"
+            if do_upload and going_public and footage["score"] < min_match:
+                # Quality gate: never publish publicly when the footage clearly doesn't fit the script.
+                note = (f"Held for review: only {footage.get('good', 0)} of {footage.get('shots', 0)} shots clearly "
+                        f"match the script (footage score {footage['score']:.0%}). Watch it, then click Upload "
+                        "if it's fine.")
+                history.update(vid, error=note)
+                log.warning(note)
+                do_upload, skipped = False, "Held for review: the footage doesn't fit well enough to go public"
+            twin = self.already_uploaded(vid) if do_upload else None
+            if twin:  # a re-render or a repeated topic must not become a second copy on the channel
+                note = self._twin_note(twin)
+                history.update(vid, error=note)
+                log.warning(note)
+                do_upload, skipped = False, "Not uploaded: the same video is already on your channel"
+            if do_upload:
+                mk.step("upload")
+                try:
+                    self.upload_existing(vid, privacy=opts.privacy, publish_at=publish_at)
+                    if draft_note:
+                        history.update(vid, error=draft_note)
+                        log.warning(draft_note)
+                    mk.step("upload", "done", "Uploaded, goes public on schedule" if publish_at else
+                            {"private": "Uploaded as a private draft", "unlisted": "Uploaded as unlisted"}
+                            .get(privacy, "Uploaded and public"))
+                except Exception as exc:  # keep the rendered video; it can be re-uploaded later
+                    history.update(vid, error=f"Upload failed: {exc}"[:2000])
+                    log.error("Upload failed (video kept, retry with: autotube upload %d): %s", vid, exc)
+                    mk.step("upload", "failed", "Upload failed; it's tried again before the next video")
+            else:
+                mk.step("upload", "skipped", skipped)
+            self._report("Done", 1.0)
+            mk.finish(True)
+            succeeded = True
+            return history.get(vid) or {}
+        except Exception as exc:
+            history.update(vid, status="failed", error=str(exc)[:2000])
+            log.error("Job %d failed: %s", vid, exc)
+            log.debug(traceback.format_exc())
+            outcome = self._give_back(vid, topic_line, exc) if topic_line else None
+            mk.finish(False, error=str(exc)[:600], topic_outcome=outcome)
+            raise
+        finally:
+            mk.stop()
+            self._mk = None
+            log.removeHandler(handler)
+            handler.close()
+            if folder and folder.exists():
+                shutil.copy2(job_log, folder / "log.txt")
+            # A video that stopped keeps its work folder, so its next try continues where it left off
+            # (cleanup_work deletes it after RESUME_DAYS).
+            if succeeded and workdir and workdir.exists() and not self.cfg["output"].get("keep_work_files"):
+                shutil.rmtree(workdir, ignore_errors=True)
+
+    def videos_folder(self) -> Path | None:
+        name = (self.cfg["output"].get("desktop_folder") or "").strip()
+        if not name:
+            return None
+        return Path(name) if Path(name).is_absolute() else desktop_dir() / name
+
+    @staticmethod
+    def _export_base(row: dict) -> str:
+        base = safe_filename(f"{(row.get('created_at') or '')[:10]} - {row.get('title') or 'video'}")
+        return base + (" (long)" if row.get("format") == "long" else "")
+
+    def export_video(self, vid: int, move: bool = False) -> Path | None:
+        """Put a finished video (plus a .txt with its title, description and tags) in the easy-to-find
+        Desktop folder, e.g. 'AutoTube Videos\\2026-11-11 - Title.mp4'. move=True keeps a single copy
+        (the Desktop is synced to OneDrive, so duplicates of big videos add up fast)."""
+        folder = self.videos_folder()
+        row = history.get(vid)
+        if not folder or not row or not row.get("video_path") or not Path(row["video_path"]).exists():
+            return None
+        folder.mkdir(parents=True, exist_ok=True)
+        base = self._export_base(row)
+        video = folder / f"{base}.mp4"
+        if move and video.exists() and video.resolve() != Path(row["video_path"]).resolve():
+            # A different video with the same title and date (e.g. a re-render): don't overwrite it.
+            n = 2
+            while (folder / f"{base} ({n}).mp4").exists():
+                n += 1
+            base = f"{base} ({n})"
+            video = folder / f"{base}.mp4"
+        if not video.exists():
+            if move:
+                shutil.move(row["video_path"], video)
+                history.update(vid, video_path=str(video))
+            else:
+                shutil.copy2(row["video_path"], video)
+        meta_path = Path(row["folder"]) / "metadata.json" if row.get("folder") else None
+        text_path = folder / f"{base}.txt"
+        if meta_path and meta_path.exists() and not text_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            post = compose_post(meta.get("post_text") or "", meta.get("post_hashtags") or [], row.get("format"),
+                                row.get("youtube_id"))
+            text_path.write_text(_export_text(meta, post), encoding="utf-8")
+        src = Path(row["folder"]) if row.get("folder") else None
+        if src and (src / "thumbnail_b.jpg").exists():  # a long video with covers to test
+            for letter, name in (("A", "thumbnail.jpg"), ("B", "thumbnail_b.jpg"), ("C", "thumbnail_c.jpg")):
+                target = folder / f"{base} (thumbnail {letter}).jpg"
+                if (src / name).exists() and not target.exists():
+                    shutil.copy2(src / name, target)
+        picture = Path(row["folder"]) / "post.jpg" if row.get("folder") else None
+        if picture and picture.exists() and not (folder / f"{base} (post picture).jpg").exists():
+            shutil.copy2(picture, folder / f"{base} (post picture).jpg")
+        return video
+
+    def cleanup_old_videos(self) -> int:
+        """Delete the local video files of videos that have been safely on YouTube for a few days
+        (output.delete_uploaded_after_days). Titles/descriptions and thumbnails are kept."""
+        days = int(self.cfg["output"].get("delete_uploaded_after_days") or 0)
+        if days <= 0:
+            return 0
+        cutoff = dt.datetime.now() - dt.timedelta(days=days)
+        desktop = self.videos_folder()
+        removed = 0
+        for row in history.recent(1000):
+            if row.get("status") != "uploaded" or not row.get("youtube_id"):
+                continue
+            try:
+                if dt.datetime.fromisoformat(row["created_at"]) > cutoff:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            candidates = [row.get("video_path")]
+            if row.get("folder"):
+                candidates.append(str(Path(row["folder"]) / "video.mp4"))
+            if desktop:
+                candidates.append(str(desktop / f"{self._export_base(row)}.mp4"))
+            for p in {c for c in candidates if c}:
+                try:
+                    if Path(p).is_file():
+                        Path(p).unlink()
+                        removed += 1
+                except OSError as exc:
+                    log.warning("Couldn't delete %s: %s", p, exc)
+            if row.get("video_path"):
+                history.update(row["id"], video_path="")
+        if removed:
+            log.info("Freed space: deleted %d local video file(s) already on YouTube for %d+ days.", removed, days)
+        return removed
+
+    # ---------------------------------------------------------------- continuing stopped videos
+
+    @staticmethod
+    def _stopped_try(fmt: str, line: str, vid: int) -> dict | None:
+        """The newest try of this same video (same topics.txt line and format) that stopped before the end
+        in the last RESUME_DAYS days, with its saved script. None if there is none, or if the topic may be
+        why it failed (then a fresh script is better than repeating the same one)."""
+        cutoff = (dt.datetime.now() - dt.timedelta(days=RESUME_DAYS)).isoformat(timespec="seconds")
+        for row in history.recent(300):
+            if (row["id"] == vid or row.get("status") != "failed" or row.get("format") != fmt
+                    or row.get("topic_line") != line or (row.get("created_at") or "") < cutoff
+                    or "Continued as #" in (row.get("error") or "")):
+                continue
+            if blames_topic(row.get("error")) or not row.get("folder"):
+                return None
+            try:
+                saved = json.loads((Path(row["folder"]) / "script.json").read_text(encoding="utf-8"))
+                VideoScript(**saved["script"])
+            except Exception:
+                return None
+            return {**row, "saved": saved}
+        return None
+
+    @staticmethod
+    def _plan_key(script: VideoScript, narration: Narration, width: int, height: int) -> str:
+        """Fingerprint of what the footage plan depends on: the script, the voiceover's timing and the size.
+        (The channel post's text doesn't change the footage, so it's left out.)"""
+        data = json.dumps([script.model_dump(exclude={"post_text"}), round(narration.duration, 3),
+                           [[round(a, 3), round(b, 3)] for a, b in narration.scene_spans], width, height],
+                          sort_keys=True, default=str)
+        return hashlib.sha1(data.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _save_plan(workdir: Path, key: str, seed: int, shots: list[Shot], footage: dict,
+                   thumb_pick: int | None) -> None:
+        plan = {"key": key, "seed": seed, "thumb_pick": thumb_pick, "footage": footage,
+                "shots": [{"start": s.start, "end": s.end, "frames": s.frames, "queries": s.queries,
+                           "scene": s.scene, "fallback": s.fallback, "offset": s.offset, "punch": s.punch,
+                           "clip": _clip_dict(s.clip)}
+                          for s in shots]}
+        try:
+            (workdir / "plan.json").write_text(json.dumps(plan, default=str), encoding="utf-8")
+        except (OSError, TypeError, ValueError) as exc:
+            log.warning("Couldn't save the footage plan (a stopped try would search footage again): %s", exc)
+
+    @staticmethod
+    def _load_plan(workdir: Path, key: str) -> tuple[list[Shot], dict, int | None, int] | None:
+        """The footage plan of a stopped try, if it was made for this exact script and voiceover and its
+        downloaded clips are still there. Returns (shots, footage summary, thumbnail shot, seed)."""
+        try:
+            plan = json.loads((workdir / "plan.json").read_text(encoding="utf-8"))
+            if plan.get("key") != key:
+                return None
+            shots = []
+            for s in plan["shots"]:
+                clip = _clip_from(s.get("clip"))
+                if clip and isinstance(clip.path, Path) and not clip.path.exists():
+                    return None  # its footage was cleared from the cache since: search again
+                shots.append(Shot(s["start"], s["end"], s["frames"], list(s["queries"]), s["scene"], clip,
+                                  list(s.get("fallback") or []), s.get("offset"), bool(s.get("punch"))))
+            return shots, plan.get("footage") or {"score": 0.0}, plan.get("thumb_pick"), int(plan["seed"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    @staticmethod
+    def cleanup_work(days: float = RESUME_DAYS) -> int:
+        """Delete the work folders of videos that stopped more than `days` days ago (kept until then, so
+        their next try can continue where they left off)."""
+        root = data_home() / "work"
+        if not root.is_dir():
+            return 0
+        cutoff = time.time() - days * 86400
+        removed = 0
+        for folder in root.iterdir():
+            try:
+                newest = max([folder.stat().st_mtime] + [p.stat().st_mtime for p in folder.rglob("*")])
+            except (OSError, ValueError):
+                continue
+            if folder.is_dir() and newest < cutoff:
+                shutil.rmtree(folder, ignore_errors=True)
+                removed += 1
+        if removed:
+            log.info("Freed space: deleted %d work folder(s) of videos that stopped %g+ days ago.", removed, days)
+        return removed
+
+    def mark_interrupted(self, hours: float = 3.0) -> int:
+        """A video still "running" after the program making it is gone (or hours after it started) was cut
+        off: the app or autopilot was closed, the PC shut down or signed out, or it got stuck. Mark it
+        failed so the library tells the truth, and give its topic back to topics.txt (its next try then
+        continues where it stopped)."""
+        cutoff = (dt.datetime.now() - dt.timedelta(hours=hours)).isoformat(timespec="seconds")
+        stale = [r for r in history.recent(200) if r.get("status") == "running"
+                 and ((r.get("pid") and not _alive(int(r["pid"]))) or (r.get("created_at") or "") < cutoff)]
+        for row in stale:
+            history.update(row["id"], status="failed", error=CUT_OFF)
+            if row.get("topic_line"):
+                self._give_back(row["id"], row["topic_line"], CUT_OFF)
+        if stale:
+            log.info("Marked %d video(s) that were cut off as failed: %s", len(stale),
+                     ", ".join(f"#{r['id']}" for r in stale))
+        return len(stale)
+
+    def maintenance(self) -> None:
+        """Run before scheduled jobs: tidy up cut-off videos, catch up on failed uploads, free disk space."""
+        for task in (self.mark_interrupted, self.retry_failed_uploads, self.schedule_drafts, self.post_first_comments,
+                     self.fill_playlists, self.cleanup_old_videos, self.cleanup_work, prune_cache, transfer.backup):
+            try:
+                task()
+            except Exception as exc:
+                log.warning("%s skipped: %s", task.__name__, exc)
+
+    def fill_playlists(self, limit: int = 300, dry_run: bool = False) -> list[tuple[str, str]]:
+        """growth.playlists: every uploaded video goes into a public playlist named after its content pillar (made
+        the first time), so the channel page reads as a few clear series, which turns visitors into subscribers.
+        Each video is added once (remembered in its metadata.json). Returns (video id, playlist title) pairs."""
+        gcfg = self.cfg.get("growth") or {}
+        if not dry_run and (not gcfg.get("playlists") or not uploader.can_manage()):
+            return []
+        pillars = {p["name"]: p for p in self.cfg["channel"].get("pillars") or []}
+        done = []
+        for row in history.recent(limit):
+            pillar = pillars.get(row.get("pillar") or "")
+            if row.get("status") != "uploaded" or not row.get("youtube_id") or not pillar or not row.get("folder"):
+                continue
+            meta_path = Path(row["folder"]) / "metadata.json"
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = None
+            if meta is None or meta.get("playlist"):
+                continue
+            title = pillar.get("playlist_title") or pillar["name"]
+            if not dry_run:
+                try:
+                    meta["playlist"] = uploader.add_to_playlist(row["youtube_id"], title,
+                                                                pillar.get("playlist_description", ""))
+                except Exception as exc:
+                    if "videoNotFound" in str(exc) or "404" in str(exc):
+                        meta["playlist"] = "gone"  # deleted on YouTube: don't try again
+                    else:
+                        raise
+                meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+                log.info("Added #%d to the playlist %r", row["id"], title)
+            done.append((row["youtube_id"], title))
+        return done
+
+    def schedule_drafts(self, days: int = 7) -> int:
+        """Every AutoTube upload of the last `days` days that is still an unscheduled private draft (uploaded with the
+        Upload button, or before scheduling covered its format) gets the next free publish slot. Drafts held back
+        for weak footage stay drafts for the user to check. Returns how many were scheduled."""
+        if not uploader.is_authorized() or not uploader.can_manage():
+            return 0
+        min_match = float(self.cfg["upload"].get("min_footage_match", 0.6))
+        cutoff = (dt.datetime.now() - dt.timedelta(days=days)).isoformat()
+        done = 0
+        for row in history.recent(200):
+            if (row.get("status") != "uploaded" or not row.get("youtube_id") or row.get("publish_at")
+                    or row.get("format") not in ("short", "long") or (row.get("created_at") or "") < cutoff
+                    or "Not scheduled" in (row.get("error") or "")):
+                continue
+            try:
+                meta = json.loads((Path(row["folder"]) / "metadata.json").read_text(encoding="utf-8"))
+                if float((meta.get("footage_match") or {}).get("score", 0)) < min_match:
+                    continue
+            except (OSError, TypeError, ValueError):
+                continue
+            slot = self.short_publish_at(row["format"])
+            if slot and uploader.schedule(row["youtube_id"], slot):
+                history.update(row["id"], publish_at=slot)
+                log.info("Scheduled #%d (%s) to go public at %s", row["id"], row["title"], slot)
+                done += 1
+            elif slot:  # published or scheduled by the user already: remember, so it isn't asked again
+                history.update(row["id"], publish_at="by-you")
+        return done
+
+    @staticmethod
+    def first_comment_text(meta: dict) -> str | None:
+        """The question the channel asks under its own video, to get viewers commenting: the channel post's closing
+        question (written to invite comments), without links or hashtags."""
+        post = clean_post(meta.get("post_text") or "")
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", post) if s.strip()]
+        questions = [s for s in sentences if s.endswith("?") and len(s.split()) >= 4]
+        return questions[-1] if questions else None
+
+    def post_first_comments(self, days: int = 10, dry_run: bool = False) -> list[tuple[str, str]]:
+        """upload.first_comment: once one of AutoTube's videos is public, the channel posts its question as the
+        first comment (YouTube's API can't pin it; pin it in the app if you like). Each video gets one, once."""
+        if not dry_run and (not self.cfg["upload"].get("first_comment") or not uploader.can_manage()):
+            return []
+        cutoff = (dt.datetime.now() - dt.timedelta(days=days)).isoformat()
+        todo = []
+        for row in history.recent(200):
+            if row.get("status") != "uploaded" or not row.get("youtube_id") or (row.get("created_at") or "") < cutoff:
+                continue
+            meta_path = Path(row["folder"]) / "metadata.json"
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            text = self.first_comment_text(meta)
+            if text and not meta.get("first_comment"):
+                todo.append((row, meta_path, meta, text))
+        if not todo:
+            return []
+        live = uploader.public_ids([r["youtube_id"] for r, *_ in todo])
+        done = []
+        for row, meta_path, meta, text in todo:
+            if row["youtube_id"] not in live:
+                continue  # still private or scheduled: comment once it's out
+            if not dry_run:
+                meta["first_comment"] = uploader.post_comment(row["youtube_id"], text)
+                meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+                log.info("Asked viewers under #%d: %s", row["id"], text)
+            done.append((row["youtube_id"], text))
+        return done
+
+    def retry_failed_uploads(self) -> int:
+        """Upload videos whose automatic upload failed earlier (for example while the YouTube login
+        was expired). Returns how many went up."""
+        if not self.cfg["upload"].get("enabled") or not uploader.is_authorized():
+            return 0
+        done = 0
+        for row in history.pending_uploads():
+            twin = self.already_uploaded(row["id"])
+            if twin:
+                history.update(row["id"], error=self._twin_note(twin))
+                continue
+            publish_at = None
+            if row.get("format") in ("short", "long"):  # scheduled for the viewers' busiest time, if footage is good
+                try:
+                    meta = json.loads((Path(row["folder"]) / "metadata.json").read_text(encoding="utf-8"))
+                    score = float((meta.get("footage_match") or {}).get("score", 0))
+                except (OSError, TypeError, ValueError):
+                    score = 0.0
+                if score >= float(self.cfg["upload"].get("min_footage_match", 0.6)):
+                    publish_at = self.short_publish_at(row["format"])
+            try:
+                self.upload_existing(row["id"], publish_at=publish_at)
+                done += 1
+            except Exception as exc:
+                history.update(row["id"], error=f"Upload failed: {exc}"[:2000])
+                log.warning("Retrying the upload of video %d failed: %s", row["id"], exc)
+                break  # likely the same problem for the rest (quota, login); try again next time
+        if done:
+            log.info("Uploaded %d video(s) that were waiting.", done)
+        return done
+
+    @staticmethod
+    def already_uploaded(vid: int) -> dict | None:
+        """An earlier video of the same format with the same title (or topic) that is already on YouTube.
+        Automatic uploads skip such videos; the Upload button still works for a deliberate second copy."""
+        row = history.get(vid) or {}
+
+        def key(text: str | None) -> str:
+            return re.sub(r"[^a-z0-9]+", " ", (text or "").casefold()).strip()
+
+        mine = {key(row.get("title")), key(row.get("topic"))} - {""}
+        for other in history.recent(1000):
+            if (other["id"] != vid and other.get("status") == "uploaded" and other.get("youtube_id")
+                    and other.get("format") == row.get("format")
+                    and mine & ({key(other.get("title")), key(other.get("topic"))} - {""})):
+                return other
+        return None
+
+    @staticmethod
+    def _twin_note(twin: dict) -> str:
+        return (f"Not uploaded: the same video (#{twin['id']}) is already on YouTube: "
+                f"https://youtu.be/{twin['youtube_id']}. Click Upload if you really want a second copy.")
+
+    def upload_existing(self, vid: int, privacy: str | None = None, publish_at: str | None = None) -> str:
+        row = history.get(vid)
+        if not row or not row.get("video_path") or not Path(row["video_path"]).exists():
+            raise RuntimeError(f"Video {vid} has no rendered file to upload.")
+        folder = Path(row["folder"])
+        meta = json.loads((folder / "metadata.json").read_text(encoding="utf-8"))
+        ucfg = self.cfg["upload"]
+        self._step("Uploading to YouTube", 0.93)
+        youtube_id = uploader.upload(
+            Path(row["video_path"]), title=meta["title"], description=meta["description"], tags=meta["tags"],
+            category_id=meta["category_id"], privacy=privacy or ucfg.get("privacy", "private"),
+            made_for_kids=ucfg.get("made_for_kids", False), notify=ucfg.get("notify_subscribers", True),
+            synthetic=ucfg.get("contains_synthetic_media", False), language=meta.get("language", "en"),
+            publish_at=publish_at,
+            thumbnail=Path(row["thumbnail_path"]) if row.get("format") == "long" and row.get("thumbnail_path") else None,
+            on_progress=lambda p: self._report(f"Uploading {int(p * 100)}%", 0.93 + 0.07 * p),
+        )
+        history.update(vid, status="uploaded", youtube_id=youtube_id, publish_at=publish_at, error=None)
+        try:  # into its topic's playlist straight away (growth.playlists)
+            self.fill_playlists(limit=20)
+        except Exception as exc:
+            log.warning("Couldn't add the video to its playlist yet (the next run tries again): %s", exc)
+        try:  # the channel post now gets the video's link
+            self.write_post(vid, desktop=True)
+        except Exception as exc:
+            log.warning("Couldn't add the link to the channel post: %s", exc)
+        return youtube_id
+
+    def _thumbnail_variants(self, script: VideoScript, shots: list[Shot], workdir: Path, folder: Path, pick: int,
+                            scored: list, font, accent: str, size: tuple[int, int]) -> list[Path]:
+        """Thumbnails B and C for a long video: the other cover texts, each on another strong shot, so the user can
+        run YouTube Studio's "Test & compare" (YouTube shows each to some viewers and keeps the best). A bonus:
+        never fails the video."""
+        texts = [t for t in script.thumbnail_text_options if t.strip() and t.strip() != script.thumbnail_text][:2]
+        others = [i for _, _, i in sorted(scored, reverse=True) if i != pick and shots[i].clip]
+        made = []
+        for k, text in enumerate(texts):
+            try:
+                i = others[k] if k < len(others) else pick
+                frame = grab_frame(workdir / "shots" / f"shot_{i:04d}.mp4", shots[i].frames / FPS / 2,
+                                   workdir / f"frame_{'bc'[k]}.jpg", *size)
+                made.append(make_thumbnail(frame, text, folder / f"thumbnail_{'bc'[k]}.jpg", font_path=font,
+                                           accent=accent, size=size))
+            except Exception as exc:
+                log.warning("Couldn't make thumbnail %s: %s", "BC"[k], exc)
+        if made:
+            log.info("Extra thumbnails for Test & compare: %s", ", ".join(p.name for p in made))
+        return made
+
+    def _make_pictures(self, script: VideoScript, shots: list[Shot], workdir: Path, folder: Path, fmt: str,
+                       thumb_pick: int | None) -> Path:
+        """The thumbnail and the channel post's square picture, from the shot that best shows the subject."""
+        # Thumbnail frame: the clip that best shows what the title is about (earliest on ties).
+        about = f"{script.title} {' '.join(script.scenes[0].visual_queries)}"
+        scored = [(subject_score(about, s.clip), -i, i) for i, s in enumerate(shots) if s.clip]
+        pick = max(scored)[2] if scored else 0
+        if thumb_pick is not None and 0 <= thumb_pick < len(shots) and shots[thumb_pick].clip:
+            pick = thumb_pick  # the AI's choice after looking at the frames
+        thumb_size = (1280, 720) if fmt == "long" else (1080, 1920)
+        shot_file, at = workdir / "shots" / f"shot_{pick:04d}.mp4", shots[pick].frames / FPS / 2
+        font, accent = self._caption_font("thumbnail"), self.cfg["thumbnail"].get("accent_color", "#FFD400")
+        clip = shots[pick].clip
+        # A photo is sharper as itself than as a frame of its moving shot: use it when it fits the cover's shape.
+        photo = clip.path if clip and clip.kind == "image" and clip.path and Path(clip.path).exists() else None
+        fits = photo and (clip.width >= clip.height) == (fmt == "long")
+        frame = photo if fits else grab_frame(shot_file, at, workdir / "frame.jpg", *thumb_size)
+        thumb = make_thumbnail(frame, script.thumbnail_text, folder / "thumbnail.jpg", font_path=font, accent=accent,
+                               size=thumb_size)
+        if fmt == "long":
+            self._thumbnail_variants(script, shots, workdir, folder, pick, scored, font, accent, thumb_size)
+        try:  # a square picture for the channel post, from the same clean shot (no captions on it)
+            post_frame = photo or grab_frame(shot_file, at, workdir / "post_frame.jpg", 1080, 1080)
+            make_thumbnail(post_frame, script.thumbnail_text, folder / "post.jpg", font_path=font, accent=accent,
+                           size=(1080, 1080))
+        except Exception as exc:  # the post is a bonus: never let it fail the video
+            log.warning("Couldn't make the channel post picture: %s", exc)
+        return thumb
+
+    # ------------------------------------------------------------ publishing Shorts at the audience's peak
+
+    def short_publish_at(self, fmt: str = "short") -> str | None:
+        """The next free time from upload.shorts_publish_times (or long_publish_times for long videos), as RFC 3339
+        UTC for YouTube's scheduled publishing. Entries are local times: "HH:MM" (every day) or "tue 11:30" /
+        "sat,sun 10:00" (only on those weekdays). None = upload as a draft, as before."""
+        key = "shorts_publish_times" if fmt == "short" else "long_publish_times"
+        days_of = {d: i for i, d in enumerate(("mon", "tue", "wed", "thu", "fri", "sat", "sun"))}
+        by_day: dict[int, set[tuple[int, int]]] = {i: set() for i in range(7)}
+        for t in self.cfg["upload"].get(key) or []:
+            m = re.fullmatch(r"\s*(?:([a-z,\s]+?)\s+)?(\d{1,2}):(\d{2})\s*", str(t).lower())
+            if not m or int(m.group(2)) > 23 or int(m.group(3)) > 59:
+                continue
+            days = [days_of[d[:3]] for d in re.split(r"[,\s]+", m.group(1) or "") if d[:3] in days_of] \
+                if m.group(1) else list(range(7))
+            for d in days:
+                by_day[d].add((int(m.group(2)), int(m.group(3))))
+        if not any(by_day.values()):
+            return None
+        now = dt.datetime.now().astimezone()
+        taken = set()
+        for row in history.recent(300):
+            if row.get("format") == fmt and row.get("publish_at") and row.get("status") == "uploaded":
+                try:
+                    taken.add(dt.datetime.fromisoformat(row["publish_at"].replace("Z", "+00:00"))
+                              .astimezone().replace(second=0, microsecond=0))
+                except ValueError:
+                    pass
+        for day in range(30):
+            date = now + dt.timedelta(days=day)
+            for h, m in sorted(by_day[date.weekday()]):
+                when = date.replace(hour=h, minute=m, second=0, microsecond=0)
+                if when >= now + dt.timedelta(minutes=20) and when not in taken:
+                    return when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return None
+
+    # ------------------------------------------------------------ channel post (YouTube's Posts tab)
+
+    def write_post(self, vid: int, desktop: bool = False) -> str | None:
+        """The video's ready-to-paste channel post: saved as post.txt in its folder (and, with desktop=True, in
+        its .txt in the Desktop videos folder), with the video's link once it is on YouTube. YouTube doesn't
+        let apps publish posts, so the user pastes it. Returns the text, or None if the video has no post."""
+        row = history.get(vid)
+        folder = Path(row["folder"]) if row and row.get("folder") else None
+        meta_path = folder / "metadata.json" if folder else None
+        if not meta_path or not meta_path.exists():
+            return None
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        text = compose_post(meta.get("post_text") or "", meta.get("post_hashtags") or [], row.get("format"),
+                            row.get("youtube_id"))
+        if not text:
+            return None
+        (folder / "post.txt").write_text(text, encoding="utf-8")
+        if desktop:
+            target = self._desktop_text(row)
+            if target:
+                target.write_text(_export_text(meta, text), encoding="utf-8")
+        return text
+
+    def _desktop_text(self, row: dict) -> Path | None:
+        """The .txt next to the video in the Desktop videos folder (named like the video, even a "(2)" copy)."""
+        desk = self.videos_folder()
+        if not desk:
+            return None
+        video = Path(row["video_path"]) if row.get("video_path") else None
+        base = video.stem if video and video.parent.resolve() == desk.resolve() else self._export_base(row)
+        path = desk / f"{base}.txt"
+        return path if path.exists() else None
+
+    def desktop_post_picture(self, row: dict) -> Path | None:
+        """The post picture's copy in the Desktop videos folder ("<video name> (post picture).jpg")."""
+        text = self._desktop_text(row)
+        picture = text.with_name(f"{text.stem} (post picture).jpg") if text else None
+        return picture if picture and picture.exists() else None

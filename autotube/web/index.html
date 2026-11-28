@@ -1,0 +1,1121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoTube Studio</title>
+<meta name="theme-color" content="#0b0d12">
+<link rel="icon" href="/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<style>
+  :root {
+    --bg: #090b12; --panel: #111522; --panel-2: #181d2e; --border: #232a3f; --border-2: #2f3852;
+    --text: #edf0f7; --muted: #8e97ad; --accent: #ff4d5e; --accent-2: #ff8a3d; --accent-soft: rgba(255,77,94,.14);
+    --ok: #2fd27a; --warn: #ffb020; --bad: #ff6b6b; --radius: 16px;
+    --grad: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+    --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 10px 30px rgba(0,0,0,.25);
+    color-scheme: dark;  /* dark scrollbars and form controls */
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--text); min-height: 100vh;
+         background: radial-gradient(1100px 500px at 85% -10%, rgba(255,77,94,.10), transparent 60%),
+                     radial-gradient(900px 420px at -10% 0%, rgba(90,110,255,.08), transparent 60%), var(--bg);
+         font: 14px/1.5 Inter, "Segoe UI", system-ui, -apple-system, sans-serif; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 24px 20px 60px; }
+  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+  .logo { width: 42px; height: 42px; border-radius: 12px; background: var(--grad);
+          display: grid; place-items: center; box-shadow: 0 6px 24px rgba(255,71,87,.35); }
+  .logo svg { width: 20px; height: 20px; fill: #fff; margin-left: 3px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .chips { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip { border: 1px solid var(--border); background: var(--panel); border-radius: 999px;
+          padding: 5px 11px; font-size: 12px; display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+  .dot.ok { background: var(--ok); }
+  .ytbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--panel);
+           border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; margin: -4px 0 18px; }
+  .ytbar .t { flex: 1; min-width: 220px; color: var(--muted); font-size: 13px; }
+  .ytbar .t b { color: var(--text); }
+  .ytbar .err { color: var(--bad); flex-basis: 100%; }
+  .grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 18px; }
+  .grid > * { min-width: 0; }  /* long shot strips scroll inside their card, not the page */
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .grid.stack { grid-template-columns: 1fr; }  /* Create tab: the form on top, the video being made below it */
+  .card { background: linear-gradient(180deg, rgba(255,255,255,.025), rgba(255,255,255,0) 40%), var(--panel);
+          border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); }
+  .card h2 { font-size: 12px; margin: 0 0 14px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted);
+             font-weight: 700; }
+  /* tabs */
+  .tabs { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+          margin: 0 0 20px; padding: 6px; border: 1px solid var(--border); border-radius: 14px;
+          background: rgba(17,21,34,.86); backdrop-filter: blur(8px); }
+  .tabs button { background: none; border: 0; color: var(--muted); font: inherit; font-weight: 600; font-size: 14px;
+                 padding: 9px 18px; border-radius: 10px; cursor: pointer; }
+  .tabs button:hover { color: var(--text); background: var(--panel-2); }
+  .tabs button.on { color: #fff; background: var(--grad); box-shadow: 0 6px 18px rgba(255,77,94,.28); }
+  .tab-run { margin-left: auto; display: none; font-size: 12px; font-weight: 600; color: var(--accent-2);
+             padding: 6px 12px; border-radius: 999px; background: rgba(255,138,61,.12); cursor: pointer; }
+  .tab-run.on { display: inline-block; }
+  .panel { display: none; }
+  .panel.on { display: block; }
+  /* stats */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .kpi { background: linear-gradient(180deg, rgba(255,255,255,.03), rgba(255,255,255,0)), var(--panel);
+         border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); }
+  .kpi-k { color: var(--muted); font-size: 12px; font-weight: 600; }
+  .kpi-v { font-size: 28px; font-weight: 800; letter-spacing: -.5px; margin: 4px 0 2px; }
+  .kpi-s { color: var(--muted); font-size: 12px; min-height: 18px; }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 170px; padding-top: 6px; }
+  .bars .b { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+  .bars .b span { width: 100%; border-radius: 4px 4px 2px 2px; background: var(--grad); opacity: .9; }
+  .bars .b:hover span { opacity: 1; }
+  .bars-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 6px; }
+  .src + .src { margin-top: 12px; }
+  .src-top { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 5px; }
+  .meter { height: 8px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
+  .meter span { display: block; height: 100%; border-radius: 999px; background: var(--grad); }
+  .top-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) 70px 78px; gap: 10px; align-items: center;
+             padding: 9px 4px; border-top: 1px solid var(--border); font-size: 13px; }
+  .top-headrow { border-top: 0; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .6px;
+                 text-transform: uppercase; padding-top: 0; }
+  .top-t { color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top-t:hover { color: #fff; text-decoration: underline; }
+  .top-v { font-variant-numeric: tabular-nums; text-align: right; }
+  .pctpill { justify-self: end; font-weight: 700; font-size: 12px; padding: 3px 10px; border-radius: 999px; }
+  .pctpill.good { background: rgba(47,210,122,.14); color: var(--ok); }
+  .pctpill.mid { background: rgba(255,176,32,.14); color: var(--warn); }
+  .pctpill.low { background: rgba(255,107,107,.14); color: var(--bad); }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 6px; }
+  input[type=text], select { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+          border-radius: 10px; padding: 10px 12px; font: inherit; outline: none; }
+  input[type=text]:focus, select:focus { border-color: var(--accent); }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--panel-2); border: 1px solid var(--border);
+         border-radius: 10px; padding: 4px; gap: 4px; }
+  .seg button { background: none; border: 0; color: var(--muted); padding: 9px; border-radius: 7px; font: inherit;
+                cursor: pointer; font-weight: 600; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .row { display: flex; gap: 12px; align-items: center; }
+  .row > * { flex: 1; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--text); font-size: 13px; cursor: pointer; }
+  .check input { accent-color: var(--accent); width: 16px; height: 16px; }
+  .btn { background: var(--grad); color: #fff; border: 0; border-radius: 12px; padding: 12px 16px; font: inherit;
+         font-weight: 700; cursor: pointer; width: 100%; margin-top: 16px; box-shadow: 0 8px 22px rgba(255,77,94,.25); }
+  .btn:hover { filter: brightness(1.08); }
+  .btn.ghost { background: var(--panel-2); color: var(--text); border: 1px solid var(--border-2); width: auto;
+               margin: 0; padding: 7px 12px; font-weight: 600; font-size: 12px; box-shadow: none; }
+  .btn.ghost:hover { border-color: var(--accent); filter: none; }
+  .progress { height: 10px; background: var(--panel-2); border-radius: 999px; overflow: hidden; margin: 10px 0 6px; }
+  .bar { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--warn)); transition: width .4s; }
+  .status-line { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
+  .msg { font-size: 16px; font-weight: 600; }
+  .error { color: var(--bad); font-size: 13px; margin-top: 8px; white-space: pre-wrap; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* making-of of the video being made (or the last one) */
+  .mk { margin-top: 14px; }
+  .mk-empty { color: var(--muted); font-size: 13px; padding: 28px 16px; text-align: center; border: 1px dashed var(--border);
+              border-radius: 12px; }
+  .mk-head { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; }
+  .mk-fmt { flex: none; margin-top: 2px; padding: 3px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent);
+            font-size: 10px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; }
+  .mk-title { font-weight: 700; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
+  .mk-meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .mk-steps { list-style: none; margin: 0; padding: 0; }
+  .mk-steps li { display: grid; grid-template-columns: 20px 100px minmax(0, 1fr); gap: 8px; align-items: baseline;
+                 padding: 4px 0; font-size: 13px; }
+  .mk-ico { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--border); align-self: start; margin-top: 1px;
+            display: grid; place-items: center; font-size: 11px; font-weight: 800; color: var(--muted); }
+  li.done .mk-ico { background: rgba(46,204,113,.16); border-color: transparent; color: var(--ok); }
+  li.failed .mk-ico { background: rgba(255,107,107,.16); border-color: transparent; color: var(--bad); }
+  li.skipped .mk-ico { border-style: dashed; }
+  li.active .mk-ico { border-color: var(--accent); }
+  li.active .mk-ico::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .mk-name { font-weight: 600; }
+  li.pending .mk-name, li.skipped .mk-name { color: var(--muted); font-weight: 500; }
+  .mk-note { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  li.active .mk-note { color: var(--text); }
+  li.failed .mk-note { color: var(--bad); }
+  .mk-sec { margin-top: 14px; }
+  .mk-label { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; margin-bottom: 6px; }
+  .mk-strip { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+  .mk-shot { flex: none; position: relative; border-radius: 6px; overflow: hidden; background: #05070a; border: 1px solid var(--border); }
+  .mk-shot.v { width: 54px; height: 96px; }
+  .mk-shot.h { width: 112px; height: 63px; }
+  .mk-shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mk-shot .tag { position: absolute; left: 3px; bottom: 3px; padding: 1px 4px; border-radius: 4px; background: var(--ok);
+                  color: #06210f; font-size: 9px; font-weight: 800; }
+  .mk-shot.blank { display: grid; place-items: center; color: var(--muted); font-size: 10px; }
+  .mk-rej { flex: none; display: flex; gap: 8px; width: 210px; color: var(--muted); font-size: 11px; line-height: 1.35; }
+  .mk-rej.h { flex-direction: column; width: 140px; gap: 4px; }
+  .mk-rej .mk-shot { border-color: rgba(255,107,107,.7); }
+  .mk-rej .mk-shot::after { content: "✕"; position: absolute; top: 2px; right: 5px; color: var(--bad); font-weight: 800;
+                            text-shadow: 0 1px 3px #000; }
+  .mk-script summary { cursor: pointer; color: var(--accent); font-size: 12px; font-weight: 600; }
+  .mk-script ol { margin: 8px 0 0; padding: 0 4px 0 24px; max-height: 240px; overflow: auto; font-size: 13px; line-height: 1.5; }
+  .mk-script li { margin-bottom: 6px; }
+  .mk-script li::marker { color: var(--muted); font-size: 11px; }
+  .mk-rank { display: inline-block; margin-right: 5px; padding: 0 5px; border-radius: 4px; background: #e62e2e; color: #fff;
+             font-size: 10px; font-weight: 800; }
+
+  .mk-end { display: flex; gap: 12px; align-items: center; margin-top: 14px; padding: 12px; background: var(--panel-2);
+            border: 1px solid var(--border); border-radius: 12px; font-size: 13px; }
+  .mk-end.bad { border-color: rgba(255,107,107,.45); }
+  .mk-end img { flex: none; border-radius: 8px; object-fit: cover; background: #05070a; }
+  .mk-end img.v { width: 54px; height: 96px; }
+  .mk-end img.h { width: 128px; height: 72px; }
+  .mk-end .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .mk-end .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .switch { position: relative; width: 46px; height: 26px; flex: none; }
+  .switch input { display: none; }
+  .slider { position: absolute; inset: 0; background: var(--panel-2); border: 1px solid var(--border);
+            border-radius: 999px; cursor: pointer; transition: .2s; }
+  .slider:before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; border-radius: 50%;
+                   background: var(--muted); transition: .2s; }
+  .switch input:checked + .slider { background: var(--accent); border-color: var(--accent); }
+  .switch input:checked + .slider:before { transform: translateX(20px); background: #fff; }
+  .sched { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .slot { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+  .slot b { color: var(--text); }
+  .upnext { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .up-head { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .up-head h3 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+  .up-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 900px) { .up-cols { grid-template-columns: 1fr; } }
+  .up-col { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 6px; min-width: 0; }
+  .up-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 0 2px 4px; }
+  .up-list { list-style: none; margin: 0; padding: 0; }
+  .up-list li + li { border-top: 1px solid var(--border); }
+  .up-list summary { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: baseline;
+                     padding: 8px 2px; cursor: pointer; list-style: none; border-radius: 6px; }
+  .up-list summary::-webkit-details-marker { display: none; }
+  .up-list summary:hover .up-t { color: #fff; }
+  .up-n { color: var(--muted); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+  .up-t { font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+  .up-when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .up-when.next { color: var(--accent); font-weight: 600; }
+  .up-tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
+            letter-spacing: .4px; text-transform: uppercase; background: var(--accent-soft); color: var(--accent); vertical-align: 1px; }
+  .up-tag.soft { background: rgba(139,148,169,.15); color: var(--muted); }
+  .up-angle { color: var(--muted); font-size: 12px; line-height: 1.55; padding: 0 2px 10px 28px; }
+  .up-pillar { display: block; margin-top: 6px; color: var(--text); opacity: .7; }
+  .up-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; padding: 2px 2px 0; }
+  .up-more { background: none; border: 0; padding: 4px 0; color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+  .up-empty { color: var(--muted); font-size: 13px; padding: 8px 2px; }
+  @media (max-width: 520px) {  /* narrow window: the time goes under the title */
+    .up-list summary { grid-template-columns: 18px minmax(0, 1fr); row-gap: 2px; }
+    .up-when { grid-column: 2; }
+  }
+  .lib-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 16px; gap: 12px;
+              flex-wrap: wrap; }
+  .lib-head h2 { margin: 0; font-size: 18px; }
+  .library { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+  .library.shorts { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  .lib-part { margin-bottom: 26px; }
+  .lib-sub { font-size: 15px; margin: 6px 0 12px; display: flex; align-items: baseline; gap: 10px; }
+  .lib-sub .sub { font-weight: 400; }
+  .vid { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+         display: flex; flex-direction: column; box-shadow: var(--shadow); }
+  .vid:hover { border-color: var(--border-2); }
+  .thumb { aspect-ratio: 16/9; background: #05070a center/cover no-repeat; cursor: pointer; position: relative; }
+  .thumb.short { background-size: contain; }
+  .thumb .play { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0; transition: .2s;
+                 background: rgba(0,0,0,.35); }
+  .thumb:hover .play { opacity: 1; }
+  .play span { width: 46px; height: 46px; border-radius: 50%; background: var(--accent); display: grid; place-items: center; }
+  .play svg { width: 16px; fill: #fff; margin-left: 3px; }
+  .vbody { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+  .vtitle { font-weight: 600; font-size: 14px; line-height: 1.35; }
+  .vmeta { color: var(--muted); font-size: 12px; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+           text-transform: uppercase; letter-spacing: .5px; }
+  .b-uploaded { background: rgba(46,204,113,.15); color: var(--ok); }
+  .b-rendered { background: rgba(255,176,32,.15); color: var(--warn); }
+  .b-failed { background: rgba(255,107,107,.15); color: var(--bad); }
+  .b-running { background: var(--accent-soft); color: var(--accent); }
+  .vactions { display: flex; gap: 8px; margin-top: auto; padding-top: 6px; flex-wrap: wrap; }
+  .vactions a { color: var(--text); text-decoration: none; }
+  .verr { color: var(--bad); font-size: 12px; max-height: 54px; overflow: hidden; }
+  .empty { color: var(--muted); padding: 30px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius); }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.8); display: none; place-items: center; z-index: 10; padding: 20px; }
+  .modal.open { display: grid; }
+  .modal video { max-width: min(92vw, 1100px); max-height: 86vh; border-radius: 12px; background: #000; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .post-box { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px;
+              width: min(92vw, 780px); max-height: 90vh; overflow: auto; display: grid; grid-template-columns: 230px 1fr; gap: 18px; }
+  .post-box img { width: 230px; height: 230px; object-fit: cover; border-radius: 10px; background: var(--panel-2); display: block; }
+  .post-box h3 { margin: 0 0 8px; font-size: 15px; }
+  .post-box textarea { width: 100%; min-height: 200px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+                       border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 13px; line-height: 1.5; resize: vertical; }
+  .post-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .post-acts a { color: var(--text); text-decoration: none; }
+  .post-steps { color: var(--muted); font-size: 12px; line-height: 1.65; margin: 12px 0 0; padding-left: 18px; }
+  .post-steps b { color: var(--text); }
+  .post-steps a { color: var(--accent); font-weight: 600; }
+  .pcs { margin-top: 10px; line-height: 1.7; }
+  .pcs:empty { display: none; }
+  .pcs b { color: var(--text); }
+  .pcs a { color: var(--accent); text-decoration: none; }
+  .slot.other { opacity: .5; }
+  @media (max-width: 640px) { .post-box { grid-template-columns: 1fr; } }
+  .down { display: none; position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 20;
+          width: min(92vw, 560px); background: var(--panel-2); border: 1px solid var(--bad); border-radius: 12px;
+          padding: 12px 16px; box-shadow: 0 12px 40px rgba(0,0,0,.55); font-size: 13px; }
+  .down.open { display: block; }
+
+  /* ===== Studio layout (23 Nov 2026): sidebar + pages, inspired by YouTube Studio / vidIQ / OpusClip ===== */
+  :root {
+    --bg: #0e0f12; --panel: #17181c; --panel-2: #202227; --border: #2a2c33; --border-2: #383b45;
+    --text: #f1f2f5; --muted: #9a9fab; --accent: #ff3b4e; --accent-2: #ff7a3d; --accent-soft: rgba(255,59,78,.14);
+    --side: 236px;
+  }
+  body { background: radial-gradient(1000px 420px at 100% -10%, rgba(255,59,78,.07), transparent 60%), var(--bg); }
+  .app { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: 100vh; }
+  .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 18px; padding: 18px 14px;
+          background: #121317; border-right: 1px solid var(--border); }
+  .brand { display: flex; align-items: center; gap: 11px; padding: 4px 8px 10px; }
+  .brand .logo { width: 38px; height: 38px; border-radius: 11px; box-shadow: 0 6px 20px rgba(255,59,78,.35); }
+  .brand b { display: block; font-size: 16px; letter-spacing: .2px; }
+  .brand span { display: block; color: var(--muted); font-size: 12px; margin-top: -2px; }
+  .nav { display: flex; flex-direction: column; gap: 4px; }
+  .nav button { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0;
+                color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; padding: 10px 12px; border-radius: 10px;
+                cursor: pointer; position: relative; }
+  .nav button svg { width: 19px; height: 19px; fill: currentColor; flex: none; opacity: .9; }
+  .nav button:hover { background: var(--panel-2); color: var(--text); }
+  .nav button.on { background: var(--accent-soft); color: #fff; }
+  .nav button.on::before { content: ""; position: absolute; left: -14px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0;
+                           background: var(--accent); }
+  .nav button.on svg { color: var(--accent); }
+  .side-foot { margin-top: auto; padding: 0 6px; }
+  .side-label { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase;
+                margin-bottom: 8px; }
+  .side .chips { margin: 0; flex-direction: column; align-items: stretch; gap: 6px; }
+  .side .chip { justify-content: flex-start; background: transparent; border-color: transparent; padding: 3px 0; }
+  .main { min-width: 0; padding: 22px 30px 60px; max-width: 1320px; }
+  .topbar { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; min-height: 40px; }
+  .topbar h1 { font-size: 24px; font-weight: 800; letter-spacing: -.3px; margin: 0; }
+  .tab-run { margin-left: auto; }
+  .ytbar { margin: 0 0 20px; }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .card-head h2 { margin: 0; }
+  .link { color: var(--accent); font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+  .link:hover { text-decoration: underline; }
+  /* dashboard */
+  .home-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); gap: 18px; align-items: start; }
+  .home-side { display: flex; flex-direction: column; gap: 18px; }
+  .now-card .msg { font-size: 18px; }
+  .quick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .qbtn, .fmt-cards button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left;
+          background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px; color: var(--text);
+          font: inherit; cursor: pointer; }
+  .qbtn:hover, .fmt-cards button:hover { border-color: var(--accent); }
+  .qbtn b, .fmt-cards b { font-size: 14px; }
+  .qbtn small, .fmt-cards small { color: var(--muted); font-size: 12px; }
+  .qico { display: block; border: 2px solid var(--accent); border-radius: 5px; margin-bottom: 6px; background: var(--accent-soft); }
+  .qico.v { width: 16px; height: 26px; }
+  .qico.h { width: 30px; height: 18px; margin-top: 4px; margin-bottom: 10px; }
+  .mini-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .mini-kpis .kpi-v { font-size: 22px; margin: 0; }
+  .mini-kpis .sub { grid-column: 1 / -1; }
+  .home-ypp { display: block; margin-top: 10px; cursor: pointer; }
+  .home-ypp b { color: var(--text); }
+  .home-ypp:empty { display: none; }
+  .ypp { margin-bottom: 18px; }
+  .ypp-row { margin-top: 14px; }
+  .ypp-top { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; margin-bottom: 6px; }
+  .ypp-top b { font-weight: 700; }
+  .ypp-row.met .ypp-top b { color: var(--ok); }
+  .ypp-pace { color: var(--muted); font-size: 12px; margin-top: 5px; }
+  .ypp-or { margin: 12px 0 -4px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; }
+  /* create */
+  .create-card { max-width: 760px; }
+  .fmt-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 4px; }
+  .fmt-cards button { padding: 18px; }
+  .fmt-cards button.on { border-color: var(--accent); background: linear-gradient(180deg, var(--accent-soft), transparent), var(--panel-2);
+                         box-shadow: 0 0 0 1px var(--accent) inset; }
+  /* content */
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; }
+  .filters button { background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); font: inherit; font-weight: 600;
+                    font-size: 13px; padding: 7px 14px; border-radius: 999px; cursor: pointer; }
+  .filters button span { color: var(--muted); font-weight: 500; margin-left: 4px; }
+  .filters button.on { background: var(--text); color: #111; border-color: var(--text); }
+  .filters button.on span { color: #555; }
+  @media (max-width: 1000px) { .home-grid { grid-template-columns: minmax(0, 1fr); } }
+  /* Buttons come forward under the mouse (user request, 23 Nov 2026): a small lift and grow, with a deeper shadow.
+     Only transform and shadow change, which the browser does on the graphics card, so it stays light. */
+  .btn, .btn.ghost, .nav button, .qbtn, .fmt-cards button, .filters button, .tab-run, .vactions .btn,
+  .switch .slider, .link {
+    transition: transform .16s ease, box-shadow .16s ease, background-color .16s ease, border-color .16s ease;
+  }
+  .btn:hover { transform: translateY(-2px) scale(1.02); box-shadow: 0 12px 28px rgba(255,59,78,.38); }
+  .btn.ghost:hover { transform: translateY(-2px) scale(1.04); box-shadow: 0 8px 18px rgba(0,0,0,.35); }
+  .nav button:hover { transform: translateX(4px); }
+  .qbtn:hover, .fmt-cards button:hover { transform: translateY(-3px) scale(1.03); box-shadow: 0 12px 26px rgba(0,0,0,.4); }
+  .filters button:hover, .tab-run:hover { transform: translateY(-2px) scale(1.05); }
+  .link:hover { display: inline-block; transform: translateX(3px); }
+  .btn:active, .btn.ghost:active, .qbtn:active, .fmt-cards button:active, .filters button:active {
+    transform: translateY(0) scale(.98); }  /* a press pushes back in */
+  .btn:disabled:hover, .btn.ghost:disabled:hover { transform: none; box-shadow: none; }
+  .pause-btn.paused { background: rgba(47,210,122,.14); border-color: rgba(47,210,122,.55); color: var(--ok); }
+  .pause-note { color: var(--warn); font-size: 13px; margin-top: 4px; }
+  .pause-note:empty { display: none; }
+  @media (prefers-reduced-motion: reduce) {  /* Windows "Animation effects" off: no movement */
+    .btn, .btn.ghost, .nav button, .qbtn, .fmt-cards button, .filters button, .tab-run, .link { transition: none; }
+    .btn:hover, .btn.ghost:hover, .nav button:hover, .qbtn:hover, .fmt-cards button:hover, .filters button:hover,
+    .tab-run:hover, .link:hover { transform: none; }
+  }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: 1fr; }
+    .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px 12px; gap: 8px;
+            border-right: 0; border-bottom: 1px solid var(--border); }
+    .brand { padding: 0 8px 0 0; }
+    .nav { flex-direction: row; flex-wrap: wrap; }
+    .nav button { width: auto; padding: 8px 10px; }
+    .nav button span { display: none; }
+    .nav button.on::before { display: none; }
+    .side-foot { display: none; }
+    .main { padding: 16px; }
+    .quick, .fmt-cards { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 3l15 9-15 9z"/></svg></div>
+      <div><b>AutoTube</b><span>Studio</span></div>
+    </div>
+    <nav class="nav" id="tabs" aria-label="Sections">
+      <button data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg><span>Dashboard</span></button>
+      <button data-tab="create"><svg viewBox="0 0 24 24"><path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/></svg><span>Create</span></button>
+      <button data-tab="library"><svg viewBox="0 0 24 24"><path d="M3 5h14v14H3zM19 7h2v14H7v-2h12zM8 8.5v7l5.5-3.5z"/></svg><span>Content</span></button>
+      <button data-tab="autopilot"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.2l4 2.4-.8 1.3L11 13V7z"/></svg><span>Autopilot</span></button>
+      <button data-tab="stats"><svg viewBox="0 0 24 24"><path d="M4 20V10h3v10zm6.5 0V4h3v16zM17 20v-7h3v7z"/></svg><span>Analytics</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="side-label">Status</div>
+      <div class="chips" id="chips"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <h1 id="pageTitle">Dashboard</h1>
+      <span class="tab-run" id="tabRun" title="A video is being made: see the Dashboard"></span>
+      <button class="btn ghost pause-btn" id="pauseTop" onclick="togglePause()" title="Pause or resume video making">Pause</button>
+    </div>
+    <div class="ytbar" id="ytbar"></div>
+
+    <!-- Dashboard: what's happening now, quick actions, the channel at a glance, latest videos -->
+    <div class="panel" data-panel="home">
+      <div class="home-grid">
+        <section class="card now-card">
+          <div class="card-head"><h2>Now making</h2>
+            <div class="row" style="flex:none;gap:10px"><span class="sub" id="queued"></span>
+              <button class="btn ghost pause-btn" id="pauseBtn" onclick="togglePause()">Pause</button></div></div>
+          <div class="msg" id="msg">Idle</div>
+          <div class="pause-note" id="pauseNote"></div>
+          <div class="progress"><div class="bar" id="bar"></div></div>
+          <div class="status-line"><span id="pct">0%</span><span></span></div>
+          <div class="error" id="err"></div>
+          <div class="mk" id="making" aria-live="polite"></div>
+        </section>
+        <div class="home-side">
+          <section class="card">
+            <h2>Quick create</h2>
+            <div class="quick">
+              <button class="qbtn" onclick="newVideo('short')"><span class="qico v"></span><b>New Short</b><small>Vertical · about 45 s</small></button>
+              <button class="qbtn" onclick="newVideo('long')"><span class="qico h"></span><b>New long video</b><small>16:9 · about 10 min</small></button>
+            </div>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>Your channel · 28 days</h2><a class="link" onclick="showTab('stats')">Analytics →</a></div>
+            <div class="mini-kpis" id="homeKpis"><div class="sub">Loading…</div></div>
+            <a class="sub home-ypp" id="homeYpp" onclick="showTab('stats')"></a>
+          </section>
+          <section class="card">
+            <div class="card-head"><h2>Autopilot</h2><a class="link" onclick="showTab('autopilot')">Schedule →</a></div>
+            <div class="sub" id="homeNext"></div>
+          </section>
+        </div>
+      </div>
+      <div class="lib-head" style="margin-top:22px">
+        <h2>Latest videos</h2>
+        <a class="link" onclick="showTab('library')">All content →</a>
+      </div>
+      <div class="library" id="homeLatest"></div>
+    </div>
+
+    <!-- Create -->
+    <div class="panel" data-panel="create">
+      <section class="card create-card">
+        <h2>What do you want to make?</h2>
+        <div class="fmt-cards" id="fmt">
+          <button class="on" data-v="short"><span class="qico v"></span><b>Short</b><small>Vertical 9:16 · about 45 seconds</small></button>
+          <button data-v="long"><span class="qico h"></span><b>Long video</b><small>Landscape 16:9 · about 10 minutes</small></button>
+        </div>
+        <label for="topic">Topic (optional)</label>
+        <input type="text" id="topic" placeholder="Leave empty to use the next topic in Coming up">
+        <label for="pillar">Content pillar</label>
+        <select id="pillar"><option value="">Auto (rotate)</option></select>
+        <div class="row">
+          <label class="check"><input type="checkbox" id="upload"> Upload to YouTube</label>
+          <select id="privacy" aria-label="Privacy">
+            <option value="private">Private</option><option value="unlisted">Unlisted</option><option value="public">Public</option>
+          </select>
+        </div>
+        <label class="check"><input type="checkbox" id="demo"> Demo mode (sample script, no AI key needed)</label>
+        <button class="btn" id="go">Generate video</button>
+        <div class="hint" id="queueHint"></div>
+        <div class="hint">You'll be taken to the Dashboard to follow it being made.</div>
+      </section>
+    </div>
+
+    <!-- Autopilot -->
+    <div class="panel" data-panel="autopilot">
+      <section class="card">
+        <div class="row" style="align-items:center">
+          <div>
+            <h2 style="margin:0 0 4px">Autopilot</h2>
+            <div class="sub" id="apText">Off. Turn on to produce videos on the schedule from config.yaml.</div>
+          </div>
+          <label class="switch" style="flex:none"><input type="checkbox" id="ap"><span class="slider"></span></label>
+        </div>
+        <div class="sched" id="sched"></div>
+        <div class="sub pcs" id="pcs"></div>
+        <div class="upnext">
+          <div class="up-head">
+            <h3>Coming up</h3>
+            <span class="sub">The topics the autopilot makes next, top first. Click one to see the facts it will use.</span>
+          </div>
+          <div class="up-cols">
+            <div class="up-col">
+              <div class="up-top"><b>Shorts</b><span class="sub" id="up-short-count"></span></div>
+              <ol class="up-list" id="up-short"></ol>
+              <div class="up-foot" id="up-short-foot"></div>
+            </div>
+            <div class="up-col">
+              <div class="up-top"><b>Long videos</b><span class="sub" id="up-long-count"></span></div>
+              <ol class="up-list" id="up-long"></ol>
+              <div class="up-foot" id="up-long-foot"></div>
+            </div>
+          </div>
+          <div class="hint" id="up-note"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Content: Shorts and long videos, like YouTube Studio's Content page -->
+    <div class="panel" data-panel="library">
+      <div class="lib-head">
+        <div class="filters" id="libFilter">
+          <button class="on" data-f="all">All</button>
+          <button data-f="short">Shorts <span id="count-short"></span></button>
+          <button data-f="long">Long videos <span id="count-long"></span></button>
+        </div>
+        <div class="row" style="flex:none;gap:12px">
+          <span class="sub" id="count"></span>
+          <button class="btn ghost" onclick="post('/api/open-folder')">Open videos folder</button>
+        </div>
+      </div>
+      <div class="lib-part" data-part="short">
+        <h3 class="lib-sub">Shorts</h3>
+        <div class="library shorts" id="library-short"></div>
+      </div>
+      <div class="lib-part" data-part="long">
+        <h3 class="lib-sub">Long videos</h3>
+        <div class="library" id="library-long"></div>
+      </div>
+    </div>
+
+    <!-- Analytics -->
+    <div class="panel" data-panel="stats">
+      <div class="lib-head">
+        <span class="sub" id="statsWhen"></span>
+        <button class="btn ghost" onclick="loadStats(true)">Refresh</button>
+      </div>
+      <div class="error" id="statsErr"></div>
+      <section class="card ypp" id="ypp" hidden>
+        <div class="card-head"><h2>Road to monetization</h2>
+          <a class="link" href="https://support.google.com/youtube/answer/72851" target="_blank" rel="noopener">YouTube's rules →</a></div>
+        <div class="sub">To earn from ads: <b>1,000 subscribers</b>, plus <b>one</b> of the two below.</div>
+        <div id="yppRows"></div>
+        <div class="hint">YouTube counts engaged Shorts views, and only long-video watch time (time in the Shorts feed
+          doesn't count). It also reviews the channel by hand: channels of near-identical, template-made videos are
+          turned down, so variety and original work matter as much as the numbers.</div>
+      </section>
+      <div class="kpis" id="kpis"></div>
+      <div class="grid">
+        <section class="card">
+          <h2>Views per day · last 28 days</h2>
+          <div class="bars" id="daily"></div>
+          <div class="bars-axis" id="dailyAxis"></div>
+        </section>
+        <section class="card">
+          <h2>Where views come from</h2>
+          <div id="sources"></div>
+          <div class="hint">YouTube decides how far a Short travels mostly by how much of it people watch.</div>
+        </section>
+      </div>
+      <section class="card" style="margin-top:18px">
+        <h2>Top videos · last 28 days</h2>
+        <div id="topvids"></div>
+        <div class="hint">"Watched" is how much of the video people watch on average (over 100% means many watch it
+          again). 70%+ is great for a Short; under 40% means people swipe away early.</div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="modal" id="modal"><video id="player" controls></video></div>
+<div class="modal" id="postModal"><div class="post-box" id="postBox"></div></div>
+<div class="down" id="down" role="alert"><b>AutoTube Studio has stopped.</b> Open it again from the AutoTube Studio
+  icon on your Desktop; this window reconnects by itself.</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let fmt = "short", lastRunning = false, pillarsLoaded = false, failures = 0, appVersion = null;
+const APP_MODE = new URLSearchParams(location.search).has("app");  // inside the AutoTube Studio app window
+
+// ---- Pause / Resume: video making stops at the next safe point and waits (nothing is lost)
+let paused = false;
+function renderPause(busy) {
+  for (const id of ["pauseBtn", "pauseTop"]) {
+    const b = $(id); if (!b) continue;
+    b.textContent = paused ? "▶ Resume" : "❚❚ Pause";
+    b.classList.toggle("paused", paused);
+  }
+  $("pauseNote").textContent = !paused ? ""
+    : busy ? "Paused: the video stops at the next safe point and waits there, keeping everything done so far."
+    : "Paused: no new videos start (the autopilot waits) until you press Resume.";
+}
+async function togglePause() {
+  try { const r = await post("/api/pause", { paused: !paused }); paused = !!r.paused; renderPause(false); }
+  catch (e) { $("pauseNote").textContent = "Couldn't pause: AutoTube Studio needs to reload first (it does so by itself within a few minutes)."; }
+}
+
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-AutoTube": "1" },
+                               body: JSON.stringify(body || {}) });
+  return r.json();
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function dur(s) { if (!s) return ""; s = Math.round(s); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+
+$("fmt").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  fmt = b.dataset.v;
+  document.querySelectorAll("#fmt button").forEach(x => x.classList.toggle("on", x === b));
+});
+
+$("go").addEventListener("click", async () => {
+  const btn = $("go");
+  btn.disabled = true;  // one click is enough
+  let r;
+  try {
+    r = await post("/api/make", { format: fmt, topic: $("topic").value, pillar: $("pillar").value,
+                                  upload: $("upload").checked, privacy: $("privacy").value, demo: $("demo").checked });
+  } catch (e) {
+    r = null;
+  } finally {
+    btn.disabled = false;
+  }
+  if (!r || !r.queued) {  // it didn't start: stay here and say so
+    $("queueHint").textContent = (r && (r.note || r.error)) || "Couldn't start the video. Please try again.";
+    setTimeout(() => $("queueHint").textContent = "", 6000);
+    return;
+  }
+  $("topic").value = "";
+  showTab("home");  // follow it being made on the Dashboard
+  refresh();
+});
+
+$("ap").addEventListener("change", async (e) => { await post("/api/autopilot", { on: e.target.checked }); refresh(); });
+
+$("modal").addEventListener("click", (e) => { if (e.target.id === "modal") { $("player").pause(); $("modal").classList.remove("open"); } });
+
+// In the app window, web links open in your normal browser, where you're signed in to YouTube.
+document.addEventListener("click", (e) => {
+  const a = APP_MODE && e.target.closest('a[href^="https://"]');
+  if (!a) return;
+  e.preventDefault();
+  post("/api/open-url", { url: a.href });
+});
+function play(id) { $("player").src = `/media/${id}/video`; $("modal").classList.add("open"); $("player").play(); }
+async function upload(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = "Uploading…"; }  // one click is enough
+  await post(`/api/upload/${id}`, { privacy: $("privacy").value });
+  refresh();
+}
+async function connectYT() { await post("/api/youtube/connect", {}); refresh(); }
+
+// ---- Two computers sharing the folder (OneDrive): who makes what, and what the other one is doing.
+const FMT_NAME = { short: "Shorts", long: "long videos" };
+function fmtList(a) { return (a || []).map(f => FMT_NAME[f] || f).join(" and ") || "nothing"; }
+function ago(m) { return m < 2 ? "just now" : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; }
+function renderComputers(pc) {
+  if (!pc || !pc.split) return "";
+  const out = [`This computer (<b>${esc(pc.me)}</b>) makes ${fmtList(pc.makes)}.`];
+  if (!pc.others.length) out.push("No other computer has run AutoTube yet, so this one makes all the videos until one does.");
+  for (const o of pc.others) {
+    const on = o.minutes_ago <= 12;
+    out.push(`<b>${esc(o.name)}</b> makes ${fmtList(o.makes)}: ${on ? '<span style="color:var(--ok)">on</span>' : `last seen ${ago(o.minutes_ago)}`}.`
+      + (on && o.job && o.job.title ? ` Making “${esc(o.job.title)}”.` : ""));
+    if (o.latest && o.latest.length) out.push("Its latest: " + o.latest.map(v => v.youtube_id
+      ? `<a href="https://youtu.be/${esc(v.youtube_id)}" target="_blank" rel="noopener">${esc(v.title || v.topic)}</a>`
+      : esc(v.title || v.topic)).join(" · ") + ".");
+  }
+  if (pc.others.length && pc.making_now.length > pc.makes.length)
+    out.push("The other computer hasn't been seen for a long time, so this one makes its videos too.");
+  return out.join(" ");
+}
+
+// ---- Channel post: YouTube doesn't let apps publish posts, so each video comes with one ready to paste.
+async function showPost(id) {
+  let p;
+  try { const r = await fetch(`/api/post/${id}`); if (!r.ok) throw 0; p = await r.json(); } catch (e) { return; }
+  $("postBox").innerHTML = `
+    <div>${p.picture ? `<img src="/media/${id}/post?ts=${Date.now()}" alt="Post picture">
+        <div class="post-acts">${p.picture_file ? `<button class="btn ghost" onclick="revealPostPicture(${id})">Show picture in folder</button>` : ""}</div>`
+      : `<div class="hint">No picture for this post.</div>`}</div>
+    <div><h3>Channel post</h3>
+      <textarea id="postText" spellcheck="false">${esc(p.text)}</textarea>
+      <div class="post-acts">
+        <button class="btn ghost" onclick="copyPost(this)">Copy text</button>
+        <a class="btn ghost" href="${esc(p.posts_url)}" target="_blank" rel="noopener">Open my Posts tab</a>
+        <button class="btn ghost" onclick="closePost()">Close</button>
+      </div>
+      <ol class="post-steps">
+        <li>${p.uploaded ? "Publish the video in YouTube Studio first, so the link works."
+                         : "This video isn't on YouTube yet, so the post has no link. Upload and publish it first."}</li>
+        <li>Click <b>Open my Posts tab</b>, then <b>Create post</b>.</li>
+        <li>Paste the text and add the picture${p.picture_file ? ` <b>${esc(p.picture_file)}</b> from your AutoTube Videos folder` : ""}.</li>
+      </ol>
+      ${p.short && (p.cover_frame || p.related) ? `<h3 style="margin-top:16px">This Short, in the YouTube app</h3>
+      <ol class="post-steps">
+        ${p.cover_frame ? `<li><b>Cover:</b> edit the Short, tap the thumbnail and slide to the very last frame (it's the designed thumbnail).</li>` : ""}
+        ${p.related ? `<li><b>Related video:</b> add <a href="${esc(p.related.url)}" target="_blank" rel="noopener">${esc(p.related.title)}</a> (once it's public).</li>` : ""}
+      </ol>
+      ${p.studio_url ? `<div class="post-acts"><a class="btn ghost" href="${esc(p.studio_url)}" target="_blank" rel="noopener">Open this Short in YouTube Studio</a></div>` : ""}` : ""}
+    </div>`;
+  $("postModal").classList.add("open");
+}
+async function copyPost(btn) {
+  const t = $("postText");
+  try { await navigator.clipboard.writeText(t.value); } catch (e) { t.select(); document.execCommand("copy"); }
+  btn.textContent = "Copied ✓";
+  setTimeout(() => btn.textContent = "Copy text", 2000);
+}
+async function revealPostPicture(id) { await post(`/api/post/${id}/reveal`, {}); }
+function closePost() { $("postModal").classList.remove("open"); }
+$("postModal").addEventListener("click", (e) => { if (e.target.id === "postModal") closePost(); });
+
+function renderYouTube(y) {
+  let html;
+  if (y.connecting) {
+    html = `<span class="dot" style="background:var(--warn)"></span><div class="t"><b>Waiting for Google sign-in…</b>
+      Finish it in the browser tab that just opened. If Google showed an error, fix it and click Start over.</div>
+      <button class="btn ghost" onclick="connectYT()">Start over</button>`;
+  } else if (y.connected) {
+    html = `<span class="dot ok"></span><div class="t"><b>YouTube connected${y.channel ? ": " + esc(y.channel) : ""}</b>
+      ${y.pending_uploads ? ` · ${y.pending_uploads} video(s) waiting to upload` : " · new videos upload automatically when uploads are on"}</div>
+      <button class="btn ghost" onclick="connectYT()">Reconnect</button>`;
+  } else if (y.client_file) {
+    html = `<span class="dot"></span><div class="t"><b>YouTube not connected.</b> Click Connect and sign in with the
+      Google account that owns your channel. (Google asks again every 7 days while the app is in Testing mode.)</div>
+      <button class="btn ghost" onclick="connectYT()">Connect YouTube</button>`;
+  } else {
+    html = `<span class="dot"></span><div class="t"><b>YouTube not connected.</b> First create the Google key file:
+      see "Connect YouTube" in README.md.</div>`;
+  }
+  if (y.error) html += `<div class="t err">${esc(y.error)}</div>`;
+  $("ytbar").innerHTML = html;
+}
+
+const DAYS = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+
+async function refresh() {
+  let s;
+  try {
+    s = await (await fetch("/api/status")).json();
+  } catch (e) {
+    if (++failures >= 3) $("down").classList.add("open");  // the dashboard isn't answering
+    return;
+  }
+  if (s.version && appVersion && s.version !== appVersion) { location.reload(); return; }  // restarted with a new version
+  appVersion = s.version || appVersion;
+  if (failures >= 3) { loadVideos(); loadTopics(); }  // it's back (e.g. reopened from the Desktop icon)
+  failures = 0;
+  $("down").classList.remove("open");
+  const c = s.checks;
+  $("chips").innerHTML = [[`AI writer: ${s.writer_name}`, c.writer], ["Stock footage", c.footage], ["YouTube", c.youtube], ["FFmpeg", c.ffmpeg]]
+    .map(([n, ok]) => `<span class="chip"><span class="dot ${ok ? "ok" : ""}"></span>${n}</span>`).join("");
+  if (!pillarsLoaded) {
+    $("pillar").innerHTML += s.pillars.map(p => `<option>${esc(p)}</option>`).join("");
+    $("upload").checked = s.upload_default; $("privacy").value = s.privacy_default;
+    $("demo").checked = !c.writer;
+    pillarsLoaded = true;
+  }
+  renderYouTube(s.youtube);
+  const j = s.job, m = s.making;
+  const elsewhere = !j.running && m && m.status === "running";  // e.g. the background autopilot's video
+  const progress = elsewhere ? m.progress : j.progress;
+  $("msg").textContent = j.running ? j.message : elsewhere ? m.message : (j.last_error ? "Last job failed" : j.message);
+  $("bar").style.width = Math.round(progress * 100) + "%";
+  $("pct").textContent = Math.round(progress * 100) + "%";
+  if (typeof s.paused === "boolean") { paused = s.paused; renderPause(j.running || elsewhere); }
+  const busy = j.running || elsewhere;  // the tab bar shows it from any tab
+  $("tabRun").textContent = busy ? `Making a video · ${Math.round(progress * 100)}%` : "";
+  $("tabRun").classList.toggle("on", !!busy);
+  $("queued").textContent = j.queued ? `${j.queued} queued` : "";
+  $("err").textContent = j.last_error && !(m && m.status === "failed") ? j.last_error : "";
+  renderMaking(m);
+
+  const a = s.autopilot, bg = s.autopilot_background;
+  if (!!(a.on || bg) !== apOn) { apOn = !apOn; renderTopics(); }  // Coming up shows times only while it's on
+  $("ap").checked = a.on || !!bg;
+  $("ap").disabled = !!bg;
+  $("apText").textContent = bg
+    ? `On, running in the background (starts with Windows).${bg.next_run ? ` Next ${bg.next_format} video: ${new Date(bg.next_run).toLocaleString()}` : ""}`
+    : a.error ? `Stopped: ${a.error}` :
+    a.on ? (a.running ? "Making a scheduled video now…" :
+            a.next_run ? `On. Next ${a.next_format} video: ${new Date(a.next_run).toLocaleString()}` : "On.")
+         : "Off. Turn on to produce videos on the schedule from config.yaml.";
+  $("homeNext").textContent = $("apText").textContent;
+  const pc = s.computers, mine = pc ? pc.making_now : ["short", "long"];
+  $("sched").innerHTML = s.schedule.map(it => {
+    const days = it.days && it.days.length ? it.days.map(d => DAYS[String(d).slice(0,3).toLowerCase()] || d).join(", ") : "daily";
+    const other = !mine.includes(it.format || "short");  // made by the other computer
+    return `<span class="slot${other ? " other" : ""}"><b>${esc(it.time)}</b> · ${esc(it.format || "short")} · ${esc(days)}${other ? " · other PC" : ""}</span>`;
+  }).join("");
+  $("pcs").innerHTML = renderComputers(pc);
+
+  if (lastRunning && !j.running) { loadVideos(); loadTopics(); }
+  lastRunning = j.running;
+}
+
+// ---- Coming up: the topics queued in topics.txt, with the autopilot video each one goes to
+const UP_FIRST = 5;  // topics shown per list until "Show all" is clicked
+const upAll = { short: false, long: false };
+const COUNTDOWN = /\branked\b|\btop \d+\b/i;  // countdown videos get the rank badges
+let topicsData = null, topicsSig = "", apOn = false;
+
+function dayStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+function dayLabel(d) {
+  const diff = Math.round((dayStart(d) - dayStart(new Date())) / 86400000);
+  return diff === 0 ? "Today" : diff === 1 ? "Tomorrow"
+    : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+}
+function inSentence(label) { return label === "Today" || label === "Tomorrow" ? label.toLowerCase() : label; }
+function whenLabel(iso) {
+  const d = new Date(iso);
+  return `${dayLabel(d)}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+}
+
+async function loadTopics() {
+  try { topicsData = await (await fetch("/api/topics")).json(); } catch (e) { return; }
+  renderTopics();
+}
+function toggleUp(fmt) { upAll[fmt] = !upAll[fmt]; renderTopics(); }
+
+function renderTopics() {
+  const d = topicsData;
+  if (!d) return;
+  const sig = JSON.stringify([d, apOn, upAll, new Date().toDateString()]);
+  if (sig === topicsSig) return;  // nothing changed: leave opened topics open
+  topicsSig = sig;
+  const open = new Set([...document.querySelectorAll(".up-list details[open]")].map(x => x.dataset.key));
+  const lists = { short: [], long: [] };
+  d.topics.forEach(t => lists[t.slot || t.format || "short"].push(t));
+  for (const fmt of ["short", "long"]) {
+    const list = lists[fmt], all = upAll[fmt] || list.length <= UP_FIRST + 1;
+    $(`up-${fmt}-count`).textContent = list.length ? `${list.length} queued` : "";
+    $(`up-${fmt}`).innerHTML = !list.length
+      ? `<li class="up-empty">None queued, so the AI picks a fresh topic for each one.</li>`
+      : (all ? list : list.slice(0, UP_FIRST)).map((t, i) => {
+          const key = `${fmt}|${t.topic}`;
+          const tags = (COUNTDOWN.test(t.topic) ? `<span class="up-tag">Countdown</span>` : "")
+                     + (t.format ? "" : `<span class="up-tag soft">Short or long</span>`);
+          const when = apOn && t.when
+            ? `<span class="up-when${i === 0 ? " next" : ""}">${esc(whenLabel(t.when))}${t.retry ? " · retry" : ""}</span>`
+            : "<span></span>";
+          return `<li><details data-key="${esc(key)}"${open.has(key) ? " open" : ""}>
+            <summary><span class="up-n">${i + 1}</span><span class="up-t">${esc(t.topic)}${tags}</span>${when}</summary>
+            <div class="up-angle">${esc(t.angle || "No notes: the AI writes it from what it already knows.")}
+              ${t.pillar ? `<span class="up-pillar">${esc(t.pillar)}</span>` : ""}</div></details></li>`;
+        }).join("");
+    const last = list[list.length - 1];
+    $(`up-${fmt}-foot`).innerHTML =
+      (list.length > UP_FIRST + 1
+        ? `<button class="up-more" onclick="toggleUp('${fmt}')">${upAll[fmt] ? "Show fewer" : `Show all ${list.length}`}</button>`
+        : "<span></span>")
+      + (apOn && last && last.when
+        ? `<span class="sub" style="font-size:12px">Lasts until ${esc(inSentence(dayLabel(new Date(last.when))))}</span>` : "");
+  }
+  const notes = [apOn ? "Times assume each video works. When a list runs out, the AI picks its own topics."
+                      : "The autopilot is off, so these wait for it. Generate video also uses the next one when its topic box is empty."];
+  if (d.last_research) {
+    const [y, m, day] = d.last_research.split("-").map(Number), label = dayLabel(new Date(y, m - 1, day));
+    notes.push(`The weekly topic research last added topics ${label === "Today" ? "today" : "on " + label}.`);
+  }
+  $("up-note").textContent = notes.join(" ");
+}
+
+async function loadVideos() {
+  let vids;
+  try { vids = await (await fetch("/api/videos")).json(); } catch (e) { return; }
+  $("count").textContent = vids.length ? `${vids.length} videos` : "";
+  // Two parts: Shorts and long videos, each newest first
+  for (const [fmt, label] of [["short", "Shorts"], ["long", "long videos"]]) {
+    const part = vids.filter(v => (v.format === "short") === (fmt === "short"));
+    $(`count-${fmt}`).textContent = part.length ? `${part.length}` : "";
+    $(`library-${fmt}`).innerHTML = part.length ? part.map(videoCard).join("")
+      : `<div class="empty">No ${label} yet.</div>`;
+  }
+  $("homeLatest").innerHTML = vids.length ? vids.slice(0, 4).map(videoCard).join("")
+    : `<div class="empty">No videos yet. Click New Short to make your first one.</div>`;
+}
+
+function videoCard(v) {
+  {
+    const thumb = v.thumbnail_path ? `style="background-image:url('/media/${v.id}/thumb')"` : "";
+    const playable = v.video_path && v.status !== "failed";
+    const actions = [];
+    if (playable) actions.push(`<button class="btn ghost" onclick="play(${v.id})">Play</button>`);
+    if (v.status === "rendered") actions.push(v.uploading
+      ? `<button class="btn ghost" disabled>Uploading…</button>`
+      : `<button class="btn ghost" onclick="upload(${v.id}, this)">Upload</button>`);
+    if (v.youtube_id) actions.push(`<a class="btn ghost" href="https://youtu.be/${esc(v.youtube_id)}" target="_blank" rel="noopener">Open on YouTube</a>`);
+    if (v.has_post) actions.push(`<button class="btn ghost" onclick="showPost(${v.id})">Post</button>`);
+    return `<div class="vid">
+      <div class="thumb ${v.format === "short" ? "short" : ""}" ${thumb} ${playable ? `onclick="play(${v.id})"` : ""}>
+        ${playable ? `<div class="play"><span><svg viewBox="0 0 24 24"><path d="M5 3l15 9-15 9z"/></svg></span></div>` : ""}
+      </div>
+      <div class="vbody">
+        <div>${v.status === "uploaded" && v.publish_at && new Date(v.publish_at) > new Date()
+          ? `<span class="badge b-rendered">scheduled · ${esc(new Date(v.publish_at).toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</span>`
+          : `<span class="badge b-${esc(v.status)}">${esc(v.status)}</span>`}</div>
+        <div class="vtitle">${esc(v.title || v.topic || "Untitled")}</div>
+        <div class="vmeta">${esc(v.format)} · ${dur(v.duration)} · ${esc((v.created_at || "").replace("T", " ").slice(0, 16))}</div>
+        ${v.error ? `<div class="verr" title="${esc(v.error)}">${esc(v.error)}</div>` : ""}
+        <div class="vactions">${actions.join("")}</div>
+      </div></div>`;
+  }
+}
+
+// ---- Making-of: the video being made right now (by you or the autopilot), or the last one made
+const MK_STEPS = [["topic", "Topic"], ["research", "Research"], ["script", "Script"], ["voice", "Voiceover"],
+                  ["footage", "Footage"], ["check", "AI shot check"], ["captions", "Captions"], ["render", "Render"],
+                  ["thumbnail", "Thumbnail"], ["upload", "Upload"]];
+const MK_ICON = { done: "✓", failed: "✕", skipped: "–" };
+const MK_STATE = { done: "done", failed: "failed", skipped: "skipped", active: "in progress", pending: "not started" };
+let makingSig = "";
+
+function clock(iso) { return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+function whenInSentence(iso) { return whenLabel(iso).replace(/^(Today|Tomorrow)/, w => w.toLowerCase()); }
+function took(from, to) {
+  const s = Math.max(0, Math.round((new Date(to) - new Date(from)) / 1000));
+  return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
+}
+function frameUrl(m, img) { return `/making/${m.vid}/${img}?v=${m.rev || 0}`; }  // rev changes when frames do
+
+function renderMaking(m) {
+  const sig = m ? JSON.stringify({ ...m, message: 0, progress: 0, updated: 0 }) : "none";
+  if (sig !== makingSig) {  // only redraw when something changed, so images don't flicker
+    makingSig = sig;
+    const scriptOpen = $("mk-script") && $("mk-script").open;
+    const strip = document.querySelector("#making .mk-strip"), scroll = strip ? strip.scrollLeft : 0;
+    $("making").innerHTML = m ? makingHtml(m)
+      : `<div class="mk-empty">When a video is being made, see it come together here: its topic, the script,
+         every shot the AI checks, and the thumbnail.</div>`;
+    if (scriptOpen && $("mk-script")) $("mk-script").open = true;
+    const strip2 = document.querySelector("#making .mk-strip");
+    if (strip2) strip2.scrollLeft = scroll;
+  }
+  if ($("mk-live") && m) $("mk-live").textContent = m.message || "";
+}
+
+function makingHtml(m) {
+  const vert = m.format === "short", shape = vert ? "v" : "h", running = m.status === "running";
+  const who = m.origin === "autopilot" ? "Autopilot" : m.origin === "you" ? "Started by you" : "";
+  const when = running ? `Making now, started ${clock(m.started)}`
+    : `${m.status === "done" ? "Finished" : "Stopped"} ${whenInSentence(m.finished || m.updated)}`;
+  const head = `<div class="mk-head"><span class="mk-fmt">${vert ? "Short" : "Long"}</span><div style="min-width:0">
+      <div class="mk-title">${esc(m.title || m.topic || "Choosing a topic…")}</div>
+      <div class="mk-meta">${[when, who, m.pillar].filter(Boolean).map(esc).join(" · ")}</div>
+      ${m.title && m.topic && m.title !== m.topic ? `<div class="mk-meta">Topic: ${esc(m.topic)}</div>` : ""}</div></div>`;
+
+  const steps = MK_STEPS.map(([key, name]) => {
+    const st = (m.steps || {})[key] || {}, state = st.state || "pending";
+    const note = state === "active" ? `<span class="mk-note" id="mk-live"></span>` : `<span class="mk-note">${esc(st.note || "")}</span>`;
+    return `<li class="${state}"><span class="mk-ico" aria-hidden="true">${MK_ICON[state] || ""}</span>
+      <span class="mk-name">${name}<span class="sr"> (${MK_STATE[state] || state})</span></span>${note}</li>`;
+  }).join("");
+
+  const scenes = m.scenes || [];
+  const script = scenes.length ? `<details class="mk-script mk-sec" id="mk-script">
+      <summary>Read the script (${scenes.length} scenes${m.words ? `, ${m.words} words` : ""})</summary>
+      <ol>${scenes.map(s => `<li>${s.rank ? `<span class="mk-rank">#${s.rank}</span>` : ""}${esc(s.text)}</li>`).join("")}</ol>
+    </details>` : "";
+
+  const shots = m.shots || [], swapped = shots.filter(s => s.swapped).length;
+  const strip = shots.length ? `<div class="mk-sec"><div class="mk-label">Shots · ${m.shots_total || shots.length}${
+      swapped ? ` · ${swapped} swapped by the AI` : ""}</div><div class="mk-strip">${shots.map(s => s.img
+      ? `<div class="mk-shot ${shape}" title="Shot ${s.i + 1}${s.swapped ? ": the AI swapped this one in" : ""}">
+           <img src="${frameUrl(m, s.img)}" alt="Shot ${s.i + 1}" loading="lazy">${s.swapped ? `<span class="tag">NEW</span>` : ""}</div>`
+      : `<div class="mk-shot ${shape} blank" title="Shot ${s.i + 1}: a plain background">bg</div>`).join("")}</div></div>` : "";
+  const rejected = (m.rejected || []).length ? `<div class="mk-sec"><div class="mk-label">Thrown out by the AI</div>
+      <div class="mk-strip">${m.rejected.map(r => `<div class="mk-rej ${shape}"><div class="mk-shot ${shape}">
+        <img src="${frameUrl(m, r.img)}" alt="Rejected shot ${r.i + 1}" loading="lazy"></div><span>${esc(r.why)}</span></div>`).join("")}
+      </div></div>` : "";
+
+  // a thumbnail that's gone (e.g. cleaned up) is simply left out
+  const thumb = m.thumbnail ? `<img class="${shape}" src="/media/${m.vid}/thumb?v=${m.rev || 0}" alt="Thumbnail" onerror="this.remove()">` : "";
+  let end = "";
+  if (m.status === "done") {
+    const upload = ((m.steps || {}).upload || {}).note;
+    end = `<div class="mk-end">${thumb}<div class="t"><b>Finished in ${took(m.started, m.finished || m.updated)}.</b>
+      ${m.duration ? `${dur(m.duration)} long. ` : ""}${esc(upload ? upload + "." : "")}
+      <div class="acts">${m.playable ? `<button class="btn ghost" onclick="play(${m.vid})">Play</button>` : ""}${m.youtube_id
+        ? `<a class="btn ghost" href="https://youtu.be/${esc(m.youtube_id)}" target="_blank" rel="noopener">Open on YouTube</a>` : ""}</div></div></div>`;
+  } else if (m.status === "failed") {
+    const err = m.error || "";
+    const topic = m.topic_outcome === "back" ? " Its topic went back to the top of your list, so the next try makes the same video."
+      : m.topic_outcome === "dropped" ? " Its topic was dropped because it failed twice." : "";
+    end = `<div class="mk-end bad"><div class="t" title="${esc(err)}"><b>This video didn't finish.</b>
+      ${esc(err.length > 240 ? err.slice(0, 240) + "…" : err)}${topic}</div></div>`;
+  } else if (thumb) {
+    end = `<div class="mk-end">${thumb}<div class="t">The thumbnail is ready.</div></div>`;
+  }
+  return head + `<ol class="mk-steps">${steps}</ol>` + script + strip + rejected + end;
+}
+
+// ---- Tabs: Create, Library, Autopilot, Stats (the last one used is remembered on this PC)
+function showTab(name) {
+  if (!document.querySelector(`.panel[data-panel="${name}"]`)) name = "home";
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("on", p.dataset.panel === name));
+  document.querySelectorAll("#tabs button").forEach(b => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle("on", on); b.setAttribute("aria-current", on ? "page" : "false");
+    if (on) $("pageTitle").textContent = b.textContent.trim();
+  });
+  try { localStorage.setItem("tab", name); } catch (e) {}
+  if (name === "stats" || name === "home") loadStats(false);
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$("tabRun").onclick = () => showTab("home");
+function newVideo(kind) {  // Dashboard's quick-create buttons
+  showTab("create");
+  const b = document.querySelector(`#fmt button[data-v="${kind}"]`);
+  if (b) b.click();
+  $("topic").focus();
+}
+// Content page filter: All / Shorts / Long videos
+document.querySelectorAll("#libFilter button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#libFilter button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".lib-part").forEach(p => p.style.display = b.dataset.f === "all" || p.dataset.part === b.dataset.f ? "" : "none");
+});
+let statsLoaded = 0;  // declared before the first showTab, which may load the stats right away
+let startTab = "home";
+try { startTab = localStorage.getItem("tab") || "home"; } catch (e) {}
+showTab(startTab);
+
+// ---- Stats tab: channel numbers from YouTube (refreshed by the app at most every 15 minutes)
+function fmtNum(n) { return n >= 10000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1) + "K" : n.toLocaleString(); }
+function pctClass(p) { return p >= 60 ? "good" : p >= 40 ? "mid" : "low"; }
+// ---- Road to monetization (YouTube Partner Program): where the channel is, and how long at today's pace
+function yppPct(have, goal) { return Math.min(100, have / goal * 100); }
+function yppPctText(p) { return p >= 10 ? `${Math.round(p)}%` : p >= 0.1 ? `${p.toFixed(1)}%` : p > 0 ? "<0.1%" : "0%"; }
+function yppWhen(days) {
+  if (!isFinite(days) || days <= 0) return "";
+  if (days > 3650) return "more than 10 years";
+  if (days > 540) return `about ${Math.round(days / 365)} years`;
+  if (days > 60) return `about ${Math.round(days / 30)} months`;
+  return `about ${Math.ceil(days)} days`;
+}
+function yppNum(n) { return n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1000)}K` : Math.round(n).toLocaleString(); }
+
+function renderYpp(y) {
+  $("ypp").hidden = !y;
+  if (!y) { $("homeYpp").textContent = ""; return; }
+  const subsLeft = Math.max(0, y.subs_goal - y.subs);
+  const subsPace = subsLeft === 0 ? "Done." : y.subs_per_day > 0
+    ? `At the last 28 days' pace (+${y.subs_per_day.toFixed(1)} a day): ${yppWhen(subsLeft / y.subs_per_day)}.`
+    : "Not growing in the last 28 days.";
+  // the other two are rolling windows: what matters is the daily rate they need
+  const shortsNeed = y.shorts_goal / 90, hoursNeed = y.hours_goal / 365;
+  const rows = [
+    ["Subscribers", y.subs, y.subs_goal, `${yppNum(y.subs)} of ${yppNum(y.subs_goal)}`, subsPace, ""],
+    ["Shorts · engaged views, last 90 days", y.shorts, y.shorts_goal, `${yppNum(y.shorts)} of ${yppNum(y.shorts_goal)}`,
+     `Needs about ${yppNum(shortsNeed)} a day; the last 28 days averaged ${yppNum(y.shorts_per_day)} a day.`, "plus one of"],
+    ["Long videos · watch hours, last 12 months", y.hours, y.hours_goal, `${yppNum(y.hours)} of ${yppNum(y.hours_goal)} h`,
+     `Needs about ${hoursNeed.toFixed(0)} hours a day; the last 28 days averaged ${y.hours_per_day.toFixed(1)} a day.`, "or"],
+  ];
+  $("yppRows").innerHTML = rows.map(([name, have, goal, nums, pace, tag]) => {
+    const p = yppPct(have, goal);
+    return `${tag ? `<div class="ypp-or">${tag}</div>` : ""}<div class="ypp-row${p >= 100 ? " met" : ""}">
+      <div class="ypp-top"><span>${name}</span><b>${nums} · ${yppPctText(p)}</b></div>
+      <div class="meter"><span style="width:${Math.max(p, 0.8)}%"></span></div>
+      <div class="ypp-pace">${esc(pace)}</div></div>`;
+  }).join("");
+  const best = Math.max(yppPct(y.shorts, y.shorts_goal), yppPct(y.hours, y.hours_goal));
+  $("homeYpp").innerHTML = `Monetization: subscribers <b>${yppPctText(yppPct(y.subs, y.subs_goal))}</b> · views or
+    watch time <b>${yppPctText(best)}</b>`;
+}
+
+async function loadStats(force) {
+  if (!force && Date.now() - statsLoaded < 60000) return;
+  $("statsErr").textContent = ""; $("statsWhen").textContent = "Loading…";
+  let s;
+  try { s = await (await fetch("/api/stats" + (force ? "?refresh=1" : ""))).json(); }
+  catch (e) {
+    $("statsWhen").textContent = "";
+    $("statsErr").textContent = "The numbers aren't available yet (AutoTube Studio may still be updating; try again in a few minutes).";
+    $("homeKpis").innerHTML = `<div class="sub">Numbers appear here once YouTube answers.</div>`;
+    return;
+  }
+  statsLoaded = Date.now();
+  if (s.error) {
+    $("statsWhen").textContent = ""; $("statsErr").textContent = s.error;
+    $("homeKpis").innerHTML = `<div class="sub">${esc(s.error)}</div>`;
+    return;
+  }
+  $("statsWhen").textContent = s.updated ? `Updated ${new Date(s.updated).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}` : "";
+  const l = s.last28 || {};
+  const kpis = [["Subscribers", fmtNum(s.subscribers), l.subs != null ? `${l.subs >= 0 ? "+" : ""}${l.subs} in 28 days` : ""],
+                ["Views · 28 days", l.views != null ? fmtNum(l.views) : "–", `${fmtNum(s.total_views)} all time`],
+                ["Watch time · 28 days", l.hours != null ? `${l.hours} h` : "–", ""],
+                ["Average watched", l.viewed_pct != null ? `${l.viewed_pct}%` : "–", "of each video"],
+                ["Likes · 28 days", l.likes != null ? fmtNum(l.likes) : "–", l.shares != null ? `${l.shares} shares` : ""],
+                ["Comments · 28 days", l.comments != null ? fmtNum(l.comments) : "–", `${s.videos} videos on the channel`]];
+  $("kpis").innerHTML = kpis.map(([k, v, sub]) =>
+    `<div class="kpi"><div class="kpi-k">${k}</div><div class="kpi-v">${v}</div><div class="kpi-s">${esc(sub)}</div></div>`).join("");
+  $("homeKpis").innerHTML = [["Subscribers", fmtNum(s.subscribers)], ["Views", l.views != null ? fmtNum(l.views) : "–"],
+    ["Watched", l.viewed_pct != null ? `${l.viewed_pct}%` : "–"]]
+    .map(([k, v]) => `<div class="mk2"><div class="kpi-v">${v}</div><div class="kpi-k">${k}</div></div>`).join("");
+  if (s.analytics_error) $("statsErr").textContent = s.analytics_error;
+  renderYpp(s.ypp);
+  const daily = s.daily || [], max = Math.max(1, ...daily.map(d => d.views));
+  $("daily").innerHTML = daily.map(d => `<div class="b" title="${esc(new Date(d.day).toLocaleDateString([], {day: "numeric", month: "short"}))}: ${d.views} views"><span style="height:${Math.max(2, d.views / max * 100)}%"></span></div>`).join("")
+    || `<div class="up-empty">No data yet.</div>`;
+  $("dailyAxis").innerHTML = daily.length ? `<span>${esc(new Date(daily[0].day).toLocaleDateString([], {day: "numeric", month: "short"}))}</span><span>today</span>` : "";
+  const src = s.sources || [], total = src.reduce((a, x) => a + x.views, 0) || 1;
+  $("sources").innerHTML = src.map(x => `<div class="src"><div class="src-top"><span>${esc(x.name)}</span><b>${Math.round(x.views / total * 100)}%</b></div>
+    <div class="meter"><span style="width:${x.views / total * 100}%"></span></div></div>`).join("") || `<div class="up-empty">No data yet.</div>`;
+  $("topvids").innerHTML = (s.top || []).length ? `<div class="top-row top-headrow"><span>#</span><span>Video</span><span>Views</span><span>Watched</span></div>` +
+    s.top.map((v, i) => `<div class="top-row"><span class="up-n">${i + 1}</span>
+      <a class="top-t" href="https://youtu.be/${esc(v.id)}" target="_blank" rel="noopener">${esc(v.title)}</a>
+      <span class="top-v">${fmtNum(v.views)}</span>
+      <span class="pctpill ${pctClass(v.viewed_pct)}">${v.viewed_pct}%</span></div>`).join("")
+    : `<div class="up-empty">No data yet.</div>`;
+}
+
+refresh(); loadVideos(); loadTopics();
+setInterval(refresh, 1500);
+setInterval(() => { loadVideos(); loadTopics(); }, 15000);
+</script>
+</body>
+</html>
