@@ -6,7 +6,7 @@ AutoTube turns "make a video" into a finished, uploaded YouTube video with no ma
 2. **Research** (optional): the AI fact-checks with live web search and keeps the sources.
 3. **Script**: a hook-first script plus title, description, tags, hashtags and chapters for long videos.
 4. **Voiceover**: free Microsoft neural voices (edge-tts) with word-level timing.
-5. **Footage**: matching clips for every line: real mission footage from NASA's public-domain library (no key) plus Pixabay/Pexels stock (free keys). A quality check scores how well the footage fits the script.
+5. **Footage**: matching clips for every line. For each machine the script names (BrahMos, INS Visakhapatnam, Pinaka…) the app first takes the photos and videos filed under its Wikipedia article and its Wikimedia Commons category, which really show that machine and are mostly the Indian government's own media (GODL-India). Then come word searches on Commons, NASA's public-domain library (space topics only) and Pixabay/Pexels stock (free keys). A quality check scores how well the footage fits the script.
 6. **Captions**: Shorts get big centered words with the spoken word highlighted; long videos get bottom subtitles. Ranked countdowns ("Top 5 …") also get a title bar and a popping **#5 → #1** badge with each item's name.
 7. **Audio**: background music ducks under the voice, and the mix is normalized to YouTube's -14 LUFS.
 8. **Render**: 1080×1920 Shorts or 1920×1080 videos (H.264/AAC), plus a thumbnail.
@@ -32,6 +32,17 @@ To try it without any keys, tick **Demo mode**. It renders a sample Short about 
   - where the topic came from, and the script;
   - a strip of every shot, with the ones the AI check swapped in tagged NEW and the shots it threw out, with its reasons;
   - the thumbnail and the result: a Play button, or why it failed and whether its topic went back to your list.
+- **The health bar** (bottom left) is one score from 0 to 100% for whether videos are going out. It's green from 85%, amber from 60% and red below that. It's built from 8 checks, weighted by how much each one stops videos:
+  - Autopilot on (25);
+  - YouTube connected, with no failed uploads waiting (20);
+  - the last 5 videos made without errors (20);
+  - the AI writer's key (15);
+  - disk space (10);
+  - FFmpeg (10);
+  - a stock-footage key (5);
+  - Wikimedia not asking the app to slow down (5).
+
+  A check that needs a look counts half, and a failing one counts nothing. When the bar is closed, it lists only the checks that need a look and why; click it to see all 8.
 - If the icon goes missing, run `autotube install-app` (or `setup.bat`) to create it again.
 - `Start Dashboard.bat` still works: it opens the same studio in your browser, with a console window.
 
@@ -87,13 +98,22 @@ Run these from this folder (`autotube.bat` uses the app's own Python):
 ## Make it fully autonomous
 
 1. Connect YouTube (next section) and set `upload.enabled: true` in `config.yaml`.
-2. Edit `autopilot.schedule` in `config.yaml`. It's currently set to **2 Shorts (09:00, 18:00) and 2 ten-minute videos (12:00, 20:00) every day**. Uploads go to your YouTube **drafts** (`privacy: private`): review them in YouTube Studio → Content and set Visibility to Public. Set `privacy: public` to publish straight away. Public uploads are blocked automatically when the footage score is below `min_footage_match`.
+2. Edit `autopilot.schedule` in `config.yaml`. It's currently set to **2 Shorts (09:00, 18:00) and 1 ten-minute video (12:00) every day** (since 9 Dec 2026). A slot you add is made from then on: the autopilot doesn't make up the times it would have had earlier that day, and it picks up an edited schedule within 30 seconds. Uploads go to your YouTube **drafts** (`privacy: private`): review them in YouTube Studio → Content and set Visibility to Public. Set `privacy: public` to publish straight away. Public uploads are blocked automatically when the footage score is below `min_footage_match`.
 3. Start the autopilot in one of these ways:
    - Double-click **`Start Autopilot.bat`**. It runs hidden in the background; starting it twice is harmless.
    - Run `autotube install-startup` once. The autopilot then starts hidden every time you log in (already set up on this PC).
    - Or turn on the **Autopilot** switch in AutoTube Studio. That one runs inside the studio: it keeps going after you close the window, but stops when you turn it off or restart the PC.
 
    Only one autopilot runs at a time. If you start `Start Autopilot.bat` while the studio's switch is on, it waits and takes over as soon as you turn the switch off. After an app update, turn the switch off (if it's on) and double-click `Start Autopilot.bat`, so the autopilot runs the new version.
+
+**Two channel posts a day:** AutoTube Studio's Home tab has a **Today's posts** card for your channel's Posts tab. It holds a poll the AI writes about your recent topics, and the post of your newest public video (its text with the link, plus a picture). YouTube doesn't let apps publish posts, so you post them yourself:
+1. Copy the question and answers, or open the video post.
+2. Click **My Posts tab**, then **Create post**, and paste.
+3. Click **Mark as posted**.
+
+In YouTube Studio you can also schedule posts for later. The suggested times and an on/off switch are under `posts:` in `config.yaml`.
+
+**Make videos while the PC sleeps:** double-click **`Set Up Wake-Ups.bat`** once (`autotube install-wake`). From then on, Windows wakes the PC 2 minutes before each video time, as long as the PC is plugged in and asleep. The autopilot makes and uploads the video, then the PC goes back to sleep. Use **Sleep**, or close the lid, instead of **Shut down** or **Sign out**: a PC that's off or signed out can't run anything. Run the file again after you change `autopilot.schedule`. To stop the wake-ups, run `autotube uninstall-wake`.
 
 If the PC is off, asleep or signed out at a scheduled time, the autopilot makes that video as soon as it runs again, up to 24 hours later (`autopilot.catch_up_hours`). Missed videos are made one after another, oldest first. A failed video is retried once after 20 minutes. If it failed because of a temporary problem (Google's free AI busy, the free voice service or the internet down), the autopilot keeps trying for up to 4 hours: after 20, 30 and 45 minutes, then every hour (`autopilot.busy_retry_hours`). After the PC wakes up, it first waits up to 10 minutes for the internet. A video that stops before the end continues where it left off on its next try, instead of starting over. This covers a failed voice line, the AI being busy, or the PC shutting down or signing out mid-video. The next try keeps the same script and reuses the voice lines, footage and shots that were already finished. A video cut off by a shutdown is noticed as soon as AutoTube runs again. Unfinished work is kept for 3 days, and recorded voice lines for 14 days. A video that's already on your channel is never uploaded a second time automatically.
 
@@ -107,6 +127,29 @@ To steer topics, add lines to `topics.txt`, one per line. Prefix a line with `sh
 - **It keeps the list moving.** When 10 or more Shorts or 6 or more long topics are already waiting, it adds at most one of that kind, so older topics still get made. It skips weak news instead of padding, and clears out stale news topics after 14 days.
 - **It needs the Claude app open.** If the app is closed at 8 AM, the task runs the next time you open it.
 - **You control it** from **Scheduled** in the Claude app's sidebar: pause it, change the time, or run it now.
+
+## Post to Instagram (optional, one-time, about 10 minutes)
+
+Each Short is also posted to Instagram as a Reel, at the time it goes public on YouTube. AutoTube posts the copy in the "Reels ready" folder, with its caption, through Meta's official Instagram API (free). To connect your account:
+
+1. **Make your Instagram a professional account:** in the Instagram app go to **Settings → Account type and tools → Switch to professional account** and choose **Creator** (free; your posts stay the same).
+2. **Create a free Meta developer app:** go to <https://developers.facebook.com>, log in, and choose **My Apps → Create app**. Pick the use case for managing messages and content on **Instagram**, name it "AutoTube", and create it.
+3. **Get a token:** in the app, open **Instagram → API setup with Instagram login → Generate access tokens**. Click **Add account**, log in with your Instagram and allow access, then copy the token. If Instagram shows a tester invite, accept it in **Settings → Website permissions / Apps and websites → Tester invites** first.
+4. Open `.env`, paste the token right after `INSTAGRAM_ACCESS_TOKEN=`, and save.
+5. Check it: `autotube instagram` should print "Connected to Instagram as @yourname".
+
+The token lasts 60 days, and AutoTube renews it by itself every week. Shorts that went public on YouTube in the last 2 days are posted first. Then each new Short follows when it goes public, up to 2 per run before each video (`instagram:` in `config.yaml`). To post right away, run `autotube instagram --post`.
+
+## Phone app (Android)
+
+The AutoTube app shows on your phone what the PC is doing: the video being made with its steps, the latest videos, Coming up, the channel's numbers. When the PC is off, it shows where things stood. From the phone you can add a topic, move or remove one, pause or resume, and upload a video that was held back. The PC does these as soon as it's on.
+
+1. Build it once: `autotube phone-app`. This needs the Android SDK command-line tools and Java 17. The app is saved as `AutoTube\phone\AutoTube.apk` in your user folder.
+2. Copy the APK to your phone and open it. Allow installing apps from that source when Android asks.
+
+The PC and the app talk through ntfy.sh, the same free service as the alerts. Everything is encrypted with a key made on this PC and built into the app, so keep the APK to yourself. The PC sends at most 170 updates a day. ntfy keeps them for 12 hours, and the app keeps the last one for good.
+
+When the app's screens change (`autotube/phone/app/index.html`), the PC sends them and the app updates itself, with no reinstall. Rebuild only when the Java side changes. A rebuild installs over the old app. To stop the sync, set `phone_app: enabled: false` in `config.yaml`.
 
 ## Connect YouTube (one-time, about 10 minutes)
 
@@ -163,13 +206,34 @@ The post is also saved in the video's `.txt` in the Desktop videos folder, next 
 
 From the November 2026 "right way to upload Shorts" changes:
 
-- **Titles that pay off at the end**: a Short's title keeps its question, plus a short promise that the answer comes at the end ("Why Is Tejas Built to Be Unstable? The Reason Is Genius"). The last scene delivers it. No "watch till the end" bait.
+- **Titles**: every Short's title names the real system ("BrahMos", "INS Vikrant"), with no added promise and no "What If". Its form rotates (see "Not mass produced" below), and it never starts with the same three words as a recent title. If the AI's pick doesn't fit, the app uses one of its other title ideas that does. The last scene pays it off. No "watch till the end" bait.
 - **Cover frame**: the designed thumbnail is the Short's very last frame (0.1 s, `formats.short.thumbnail_last_frame`). YouTube only lets you choose a Short's cover in the app: edit the Short, tap the thumbnail and slide to the very end. A cover helps Shorts show up on the home page next to long videos.
 - **Related video**: each Short names the best-matching long video already on your channel. Add it as the Short's related video in the YouTube app or Studio; YouTube's API can't set it.
-- **Publish at your viewers' peak**: list times in `upload.shorts_publish_times`, about an hour before your viewers' busiest time (YouTube Studio → Analytics → Audience → "When your viewers are on YouTube"). Each Short is then uploaded as private and goes public by itself at the next free time, one Short per time. Shorts whose footage doesn't fit well enough stay private drafts. Empty `[]` = drafts you publish yourself.
+- **Publish at your viewers' peak**: list times in `upload.shorts_publish_times`, about an hour before your viewers' busiest time (YouTube Studio → Analytics → Audience → "When your viewers are on YouTube"). Each Short is then uploaded as private and goes public by itself at the next free time, one Short per time. Shorts whose footage doesn't fit well enough stay private drafts. Empty `[]` = drafts you publish yourself. A day is full once it has as many Shorts going public as it has times, so `["20:00"]` means one Short a day. After cutting times, `python main.py reschedule --spread --dry-run` shows how the Shorts already waiting would be moved to one per time (drop `--dry-run` to move them on YouTube).
 - Already done: only a few hashtags (#Shorts plus 3) and the right category.
 
 The Studio's **Post** button shows these steps for each Short, next to its channel post.
+
+## One Short a day (channel review, 7 Dec 2026)
+
+104 Shorts in 90 days averaged 283 views and 36 long videos averaged 20, while the best Short ("Why India Lands Fighter Jets on Public Highways") got 31,773. So, for now:
+
+- **One Short a day**: made at 09:00, public at 20:00. While `autopilot.max_waiting_shorts` (2) Shorts are already waiting to go public, the day's Short is skipped, so new ones aren't stuck behind a backlog.
+- **Long videos paused** until 1,000 subscribers (put the long line back in `autopilot.schedule`). Topic finds marked "long" are queued as Shorts meanwhile.
+- **Changed on 9 Dec 2026 (user request): 2 Shorts and 1 long video a day.** Shorts are made at 09:00 and 18:00 and go public at 12:00 and 20:00. The long video is made at 12:00 and goes public at the next free evening time (`upload.long_publish_times`, one a day). The waiting limit above still applies.
+- **Clearing the long-video backlog** (9 Dec 2026): long videos were booked 10 days ahead, so `upload.long_catch_up_times` adds a second daily time (18:00 on weekdays, 16:00 at weekends). These extra times are used only while the next free normal time is more than a day away, so it goes back to one long video a day by itself once the backlog has cleared. The 10 booked long videos were moved earlier with `Pipeline.reschedule_waiting("long", catch_up=True)`: the last one now goes public on 14 Dec instead of 19 Dec. Set `long_catch_up_times: []` to turn it off.
+- **One mechanism per Short**: the script explains how one named thing actually works, with one "wait, HOW?" turn in the middle (e.g. Rudram: "It doesn't use radar to find the radar. It listens.").
+- **The test**: after 5 uploads at one a day, an average still near 283 views means the packaging is the problem; past 500, the flood was.
+
+## Not mass produced (channel check, 8 Dec 2026)
+
+A channel check rated the channel 69/100 "looks mass produced": every thumbnail in one layout, every title opening with Why/How (22 of 30), every script in the same order with the same subscribe line, and every opening stating a fact and then repeating the title question. Now each video is varied, and the app remembers the last 20 choices of each kind in `variety.json` in the data home so it doesn't repeat itself:
+
+- **Thumbnails**: five layouts (highlight box, colour band, name tag, outlined text, dark panel) and five accent colours, neither repeated within the last two covers, and a photo that wasn't on a recent cover when another good one exists. The B/C test covers use other layouts. `thumbnail.vary: false` brings back the single highlight-box look in `thumbnail.accent_color`.
+- **Short titles** rotate between four forms, never the same one twice in a row: a Why/How question (40%), a plain statement of the surprising fact (25%), a number (20%) and a story moment (15%). An "X vs Y" title stays a comparison. When a Short is slow after a day and the app retitles it, it now picks a different kind of title (a statement for a question, and the other way round) and never a "What If" one.
+- **Openings** rotate between six styles (the object itself, a scene, a myth, a number, a person, a question) and **story shapes** between five (the mid-video turn, problem then fix, myth then reality, second by second, follow one object), neither repeated within the last two Shorts. The question is made clear in the first 10 seconds in new words, never the title read out again. Animated Shorts keep their own "what if" structure and only get the title form.
+- **Long videos** no longer ask viewers to subscribe; they end on the payoff and one question for the comments.
+- Only you can fix the rest of the report: your own voice instead of the AI one, a person on screen or a named creator, and the channel description.
 
 ## Customize (`config.yaml`)
 
@@ -190,6 +254,8 @@ The Studio's **Post** button shows these steps for each Short, next to its chann
 - **Monetization.** YouTube does not monetize mass-produced, repetitive ("inauthentic") content. Keep topics varied and quality high, and add your own touch where you can.
 - **AI disclosure.** Descriptions note the synthetic voice. If a video ever shows realistic AI-generated people or events, set `upload.contains_synthetic_media: true`.
 - Stock footage credits are added to every description automatically.
+- **Wikimedia limits** (9 Dec 2026): Wikipedia and Commons allow apps 10 requests a minute, or 200 when the app names a contact. The app sends `visuals.wikimedia_contact` (your channel's address) with every request, spaces its requests to stay under the limit, and when Wikimedia asks for a pause it waits as long as asked. A pause on searches doesn't stop picture downloads, and the other way round. Before this, the app sent no contact, got throttled in nearly every video, and fell back to unrelated stock (NASA rockets for an Indian rocket launcher).
+- **Sources per topic area**: a pillar can list its own `providers`. Defence and ISRO leave out NASA, whose library has no Indian hardware.
 
 ## Troubleshooting
 

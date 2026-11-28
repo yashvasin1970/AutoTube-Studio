@@ -1,0 +1,833 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>AutoTube</title>
+<!-- The AutoTube phone app's screens. The PC sends this file to the app whenever it changes (phonesync.py),
+     so editing it updates the app without reinstalling. window.Native is the app's Java side (MainActivity.java). -->
+<style>
+:root{
+  --primary:#A63A2F;--on-primary:#fff;--primary-container:#FFDAD4;--on-primary-container:#3E0402;
+  --secondary-container:#F7DDD8;--on-secondary-container:#2C1512;
+  --tertiary-container:#FBDFA6;--on-tertiary-container:#251A00;
+  --surface:#FFF8F6;--surface-low:#FFF0EE;--surface-c:#FCEAE7;--surface-high:#F6E4E1;--surface-highest:#F1DEDB;
+  --on-surface:#231918;--on-surface-var:#534341;--outline:#857371;--outline-var:#D8C2BF;
+  --error:#BA1A1A;--error-container:#FFDAD6;--on-error-container:#410002;
+  --good:#2E6B30;--good-container:#C8EFC0;--on-good-container:#002204;
+  --inverse-surface:#392E2C;--inverse-on:#FFEDEA;--inverse-primary:#FFB4A8;
+  --scrim:rgba(0,0,0,.32);
+}
+[data-theme=dark]{
+  --primary:#FFB4A8;--on-primary:#561E16;--primary-container:#73342A;--on-primary-container:#FFDAD4;
+  --secondary-container:#5D3F3B;--on-secondary-container:#FFDAD4;
+  --tertiary-container:#574500;--on-tertiary-container:#FBDFA6;
+  --surface:#1A1110;--surface-low:#231918;--surface-c:#271D1C;--surface-high:#322826;--surface-highest:#3D3231;
+  --on-surface:#F1DFDC;--on-surface-var:#D8C2BF;--outline:#A08C8A;--outline-var:#534341;
+  --error:#FFB4AB;--error-container:#93000A;--on-error-container:#FFDAD6;
+  --good:#A5D6A0;--good-container:#1F4F22;--on-good-container:#C8EFC0;
+  --inverse-surface:#F1DFDC;--inverse-on:#392E2C;--inverse-primary:#A63A2F;
+  --scrim:rgba(0,0,0,.5);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--surface);color:var(--on-surface);
+  font:400 14px/20px Roboto,"Google Sans",system-ui,-apple-system,sans-serif;letter-spacing:.1px;overscroll-behavior:none}
+body{display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+svg{width:24px;height:24px;fill:currentColor;flex:none}
+.hidden{display:none!important}
+
+/* top app bar */
+.appbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;height:64px;padding:0 4px 0 16px;
+  background:var(--surface);transition:background .2s}
+.appbar.lifted{background:var(--surface-c)}
+.appbar h1{flex:1;margin:0;font:400 22px/28px Roboto,system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc{display:flex;align-items:center;gap:6px;height:32px;padding:0 12px 0 10px;border-radius:8px;
+  border:1px solid var(--outline-var);font-weight:500;font-size:13px;color:var(--on-surface-var);white-space:nowrap}
+.pc i{width:8px;height:8px;border-radius:50%;background:var(--outline)}
+.pc.on i{background:#2E7D32;box-shadow:0 0 0 3px rgba(46,125,50,.18)}
+.pc.wait i{background:#E0A100;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.3}}
+.iconbtn{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:var(--on-surface-var);position:relative;overflow:hidden}
+.iconbtn.spin svg{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+main{flex:1;overflow-y:auto;overflow-x:hidden;padding:4px 16px 120px;-webkit-overflow-scrolling:touch}
+.ptr{height:0;display:grid;place-items:center;overflow:hidden;color:var(--primary);transition:height .15s}
+.ptr svg{width:28px;height:28px;background:var(--surface-high);border-radius:50%;padding:4px;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+
+/* cards and lists */
+.card{background:var(--surface-low);border-radius:16px;padding:16px;margin:0 0 12px;position:relative}
+.card.filled{background:var(--surface-highest)}
+.card.outlined{background:var(--surface);border:1px solid var(--outline-var)}
+.card.warn{background:var(--tertiary-container);color:var(--on-tertiary-container)}
+.card.bad{background:var(--error-container);color:var(--on-error-container)}
+.card.accent{background:var(--primary-container);color:var(--on-primary-container)}
+.label{font:500 14px/20px Roboto,system-ui,sans-serif;letter-spacing:.1px;color:var(--on-surface-var);margin:20px 4px 8px}
+.label:first-child{margin-top:8px}
+.title-l{font:400 22px/28px Roboto,system-ui,sans-serif;margin:0}
+.title-m{font:500 16px/24px Roboto,system-ui,sans-serif;letter-spacing:.15px;margin:0}
+.body-s{font-size:12px;line-height:16px;color:var(--on-surface-var)}
+.muted{color:var(--on-surface-var)}
+.clamp2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.clamp1{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.row{display:flex;align-items:center;gap:8px}
+.grow{flex:1;min-width:0}
+.list{background:var(--surface-low);border-radius:16px;overflow:hidden;margin-bottom:12px}
+.item{display:flex;gap:16px;align-items:center;padding:12px 16px;min-height:72px;position:relative;overflow:hidden;width:100%;text-align:left}
+.item + .item{border-top:1px solid var(--outline-var)}
+.item .lead{width:60px;flex:none;text-align:center}
+.when{font:500 12px/16px Roboto,system-ui,sans-serif;color:var(--on-surface-var);text-transform:uppercase;letter-spacing:.5px}
+.when b{display:block;font:400 22px/28px Roboto,system-ui,sans-serif;color:var(--on-surface);text-transform:none;letter-spacing:0}
+.thumb{width:112px;aspect-ratio:16/9;border-radius:8px;background:var(--surface-highest) center/cover no-repeat;flex:none;
+  display:grid;place-items:center;color:var(--on-surface-var);overflow:hidden}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.item.faded{opacity:.55}
+.item.faded .t{text-decoration:line-through}
+
+/* chips */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:6px;font:500 12px/16px Roboto,system-ui,sans-serif;
+  letter-spacing:.3px;background:var(--surface-highest);color:var(--on-surface-var);white-space:nowrap}
+.chip svg{width:14px;height:14px}
+.chip.p{background:var(--primary-container);color:var(--on-primary-container)}
+.chip.t{background:var(--tertiary-container);color:var(--on-tertiary-container)}
+.chip.e{background:var(--error-container);color:var(--on-error-container)}
+.chip.g{background:var(--good-container);color:var(--on-good-container)}
+.filters{display:flex;gap:8px;overflow-x:auto;margin:4px -16px 12px;padding:0 16px;scrollbar-width:none}
+.filters::-webkit-scrollbar{display:none}
+.fchip{height:32px;padding:0 16px;border-radius:8px;border:1px solid var(--outline-var);font-weight:500;color:var(--on-surface-var);
+  white-space:nowrap;display:flex;align-items:center;gap:6px}
+.fchip.on{background:var(--secondary-container);color:var(--on-secondary-container);border-color:transparent}
+.fchip.on::before{content:"";width:14px;height:14px;background:currentColor;
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'/%3E%3C/svg%3E") center/contain no-repeat}
+
+/* buttons */
+.btn{height:40px;padding:0 24px;border-radius:20px;font:500 14px/20px Roboto,system-ui,sans-serif;letter-spacing:.1px;
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;position:relative;overflow:hidden;white-space:nowrap}
+.btn svg{width:18px;height:18px;margin-left:-8px}
+.btn.filled{background:var(--primary);color:var(--on-primary)}
+.btn.tonal{background:var(--secondary-container);color:var(--on-secondary-container)}
+.btn.outlined{border:1px solid var(--outline);color:var(--primary)}
+.btn.text{padding:0 12px;color:var(--primary)}
+.btn.danger{color:var(--error)}
+.btn[disabled]{opacity:.38;pointer-events:none}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.btns.end{justify-content:flex-end}
+.ripple{position:absolute;border-radius:50%;background:currentColor;opacity:.12;transform:scale(0);animation:rip .45s ease-out;pointer-events:none}
+@keyframes rip{to{transform:scale(2.6);opacity:0}}
+.press:active{background-image:linear-gradient(rgba(127,127,127,.12),rgba(127,127,127,.12))}
+
+/* progress */
+.bar{height:4px;border-radius:2px;background:var(--surface-highest);overflow:hidden;margin:12px 0 8px}
+.bar i{display:block;height:100%;border-radius:2px;background:var(--primary);transition:width .6s}
+.bar.indet i{width:35%!important;animation:indet 1.4s infinite ease-in-out}
+@keyframes indet{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+.big{font:400 45px/52px Roboto,system-ui,sans-serif;letter-spacing:0}
+.steps{margin:8px 0 0;padding:0;list-style:none}
+.steps li{display:flex;gap:12px;padding:6px 0;align-items:flex-start}
+.steps .ic{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;flex:none;font-size:14px;font-weight:700;
+  border:2px solid var(--outline-var);color:transparent}
+.steps .done .ic{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.steps .failed .ic{background:var(--error);border-color:var(--error);color:var(--surface)}
+.steps .skipped .ic{border-style:dashed}
+.steps .active .ic{border-color:var(--primary);border-right-color:transparent;animation:spin 1s linear infinite}
+.steps .pending{color:var(--on-surface-var)}
+.steps .nm{font-weight:500}
+.steps .active .nm{color:var(--primary)}
+.toggle{display:flex;align-items:center;gap:4px;color:var(--primary);font-weight:500;margin-top:4px}
+.toggle svg{transition:transform .2s}
+.toggle.open svg{transform:rotate(180deg)}
+
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.stat{background:var(--surface-low);border-radius:16px;padding:12px 14px}
+.stat b{display:block;font:400 24px/32px Roboto,system-ui,sans-serif}
+.stat span{font-size:12px;color:var(--on-surface-var)}
+.empty{text-align:center;padding:40px 24px;color:var(--on-surface-var)}
+.empty svg{width:48px;height:48px;opacity:.5;margin-bottom:8px}
+
+/* navigation bar */
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;height:80px;display:flex;background:var(--surface-c);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  font:500 12px/16px Roboto,system-ui,sans-serif;letter-spacing:.5px;color:var(--on-surface-var)}
+nav .ind{width:64px;height:32px;border-radius:16px;display:grid;place-items:center;position:relative;transition:background .2s}
+nav .on{color:var(--on-surface)}
+nav .on .ind{background:var(--secondary-container);color:var(--on-secondary-container)}
+nav .badge{position:absolute;top:2px;right:16px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;
+  background:var(--error);color:var(--surface);font-size:11px;line-height:16px;font-weight:500}
+
+/* FAB */
+.fab{position:fixed;right:16px;bottom:96px;z-index:5;height:56px;padding:0 20px 0 16px;border-radius:16px;display:flex;align-items:center;gap:12px;
+  background:var(--primary-container);color:var(--on-primary-container);font:500 14px/20px Roboto,system-ui,sans-serif;
+  box-shadow:0 3px 5px rgba(0,0,0,.2),0 1px 18px rgba(0,0,0,.12);overflow:hidden;transition:transform .2s}
+.fab.gone{transform:scale(0)}
+
+/* bottom sheet */
+.scrim{position:fixed;inset:0;z-index:20;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity .25s}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:21;max-height:90%;overflow-y:auto;background:var(--surface-low);
+  border-radius:28px 28px 0 0;padding:0 24px calc(24px + env(safe-area-inset-bottom));transform:translateY(105%);transition:transform .3s cubic-bezier(.2,0,0,1)}
+.sheet.on{transform:none}
+.handle{width:32px;height:4px;border-radius:2px;background:var(--outline);opacity:.4;margin:16px auto 20px}
+.sheet h2{font:400 24px/32px Roboto,system-ui,sans-serif;margin:0 0 8px}
+.sheet p{margin:8px 0}
+.field{display:block;margin:16px 0 0;position:relative}
+.field span{position:absolute;top:-8px;left:12px;padding:0 4px;background:var(--surface-low);font-size:12px;color:var(--on-surface-var)}
+.field textarea{width:100%;min-height:56px;resize:none;border:1px solid var(--outline);border-radius:4px;background:transparent;color:var(--on-surface);
+  font:400 16px/24px Roboto,system-ui,sans-serif;padding:14px 16px;outline:none;user-select:text;-webkit-user-select:text}
+.field textarea:focus{border:2px solid var(--primary);padding:13px 15px}
+.field:focus-within span{color:var(--primary)}
+.seg{display:flex;margin-top:16px;border:1px solid var(--outline);border-radius:20px;overflow:hidden;height:40px}
+.seg button{flex:1;font-weight:500;display:flex;align-items:center;justify-content:center;gap:6px}
+.seg button + button{border-left:1px solid var(--outline)}
+.seg .on{background:var(--secondary-container);color:var(--on-secondary-container)}
+.seg .on::before{content:"✓";font-weight:700}
+.switchrow{display:flex;align-items:center;gap:16px;margin-top:16px;padding:4px 0}
+.switch{width:52px;height:32px;border-radius:16px;border:2px solid var(--outline);background:var(--surface-highest);position:relative;flex:none;transition:.2s}
+.switch::after{content:"";position:absolute;top:6px;left:6px;width:16px;height:16px;border-radius:50%;background:var(--outline);transition:.2s}
+.switch.on{background:var(--primary);border-color:var(--primary)}
+.switch.on::after{left:22px;top:2px;width:24px;height:24px;background:var(--on-primary)}
+.big-thumb{width:100%;aspect-ratio:16/9;border-radius:12px;background:var(--surface-highest);overflow:hidden;margin-bottom:12px;display:grid;place-items:center}
+.big-thumb img{width:100%;height:100%;object-fit:cover}
+.kv{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-top:1px solid var(--outline-var)}
+.kv:first-child{border-top:0}
+.kv span:last-child{text-align:right;color:var(--on-surface-var)}
+
+/* snackbar */
+.snack{position:fixed;left:16px;right:16px;bottom:96px;z-index:30;min-height:48px;padding:12px 16px;border-radius:4px;display:flex;align-items:center;gap:12px;
+  background:var(--inverse-surface);color:var(--inverse-on);box-shadow:0 3px 5px rgba(0,0,0,.2);transform:translateY(20px);opacity:0;
+  pointer-events:none;transition:.25s}
+.snack.on{transform:none;opacity:1;pointer-events:auto}
+.snack button{color:var(--inverse-primary);font-weight:500;margin-left:auto;padding:8px}
+.tab{animation:fade .2s}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}}
+</style>
+</head>
+<body>
+<header class="appbar" id="appbar">
+  <h1 id="title">AutoTube</h1>
+  <div class="pc" id="pc"><i></i><span>…</span></div>
+  <button class="iconbtn" id="refresh" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></svg></button>
+</header>
+<main id="main"><div class="ptr" id="ptr"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></svg></div><div id="view"></div></main>
+<button class="fab gone" id="fab"><svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg>Add topic</button>
+<nav id="nav"></nav>
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet"></div>
+<div class="snack" id="snack"><span id="snacktext"></span><button id="snackbtn" class="hidden"></button></div>
+<script>
+"use strict";
+/* ------------------------------------------------------------------ the app's Java side (or a stand-in) */
+const N = window.Native || {
+  config: () => JSON.stringify({server: "", out: "", cmd: "", ui: "", uiVersion: "dev", app: "dev"}),
+  open: (k, d) => { try { return decodeURIComponent(escape(atob(d))); } catch (e) { return ""; } },
+  seal: (k, j) => btoa(unescape(encodeURIComponent(j))),
+  installUi: () => "", reload: () => location.reload(), ready: () => {}, setBars: () => {},
+  isDark: () => matchMedia("(prefers-color-scheme: dark)").matches, openUrl: u => window.open(u, "_blank"),
+};
+try { N.ready(); } catch (e) {}
+const CFG = JSON.parse(N.config());
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+};
+const rid = (n = 12) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => (b % 36).toString(36)).join("");
+
+/* ------------------------------------------------------------------ icons (Material Symbols) */
+const P = {
+  home: "M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z",
+  videos: "M4 6H2v14a2 2 0 0 0 2 2h14v-2H4V6zm16-4H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-8 12.5v-9l6 4.5-6 4.5z",
+  queue: "M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z",
+  chart: "M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z",
+  pause: "M6 19h4V5H6v14zm8-14v14h4V5h-4z",
+  play: "M8 5v14l11-7z",
+  upload: "M9 16h6v-6h4l-7-7-7 7h4zm-4 2h14v2H5z",
+  sched: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z",
+  open: "M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z",
+  del: "M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z",
+  up: "M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z",
+  warn: "M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z",
+  down: "M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z",
+  movie: "M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z",
+  short: "M17 1.01 7 1a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3a2 2 0 0 0-2-1.99zM17 19H7V5h10v14zm-6.5-11v6l5-3z",
+  bolt: "M7 2v11h3v9l7-12h-4l4-8z",
+  pc: "M20 18a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z",
+  info: "M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z",
+};
+const icon = (name, cls = "") => `<svg viewBox="0 0 24 24" class="${cls}"><path d="${P[name]}"/></svg>`;
+
+/* ------------------------------------------------------------------ state */
+let S = store.get("state", null);            // the PC's latest summary
+let lastTime = store.get("lastTime", 0);     // ntfy time (seconds) of the newest message read
+let pending = store.get("pending", []);      // commands sent from here, waiting for the PC
+let seenAcks = store.get("seenAcks", []);
+let tab = store.get("tab", "home");
+let vfilter = "all", stepsOpen = store.get("stepsOpen", false);
+let syncing = false, checkingSince = 0, es = null;
+const seen = new Set(), parts = {};
+const TABS = [["home", "Home", "home"], ["videos", "Videos", "videos"], ["topics", "Coming up", "queue"], ["channel", "Channel", "chart"]];
+const STEPS = [["topic", "Topic"], ["research", "Research"], ["script", "Script"], ["voice", "Voiceover"], ["footage", "Footage"],
+  ["check", "AI shot check"], ["captions", "Captions"], ["render", "Render"], ["thumbnail", "Thumbnail"], ["upload", "Upload"]];
+
+/* ------------------------------------------------------------------ time */
+const DAY = 864e5;
+const t = s => s ? Date.parse(s) : NaN;
+const hm = d => d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hour12: false});
+const dayStart = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return +x; };
+function dayName(ms) {
+  const diff = Math.round((dayStart(ms) - dayStart(Date.now())) / DAY);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Tomorrow";
+  if (diff === -1) return "Yesterday";
+  const d = new Date(ms);
+  return Math.abs(diff) < 7 ? d.toLocaleDateString([], {weekday: "short"}) : d.toLocaleDateString([], {weekday: "short", day: "numeric", month: "short"});
+}
+const at = ms => `${dayName(ms)} ${hm(new Date(ms))}`;
+function dayShort(ms) {  // for the narrow time column
+  const diff = Math.round((dayStart(ms) - dayStart(Date.now())) / DAY);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Tmrw";
+  if (diff === -1) return "Ystdy";
+  const d = new Date(ms);
+  return Math.abs(diff) < 7 ? d.toLocaleDateString([], {weekday: "short"}) : d.toLocaleDateString([], {day: "numeric", month: "short"});
+}
+function ago(ms) {
+  const s = (Date.now() - ms) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400 && dayStart(ms) === dayStart(Date.now())) return `${Math.floor(s / 3600)} h ago`;
+  return at(ms);
+}
+function dur(ms) {
+  const m = Math.max(0, Math.round(ms / 6e4));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+const num = n => n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0).replace(/\.0$/, "") + "M" : n >= 1e3 ? (n / 1e3).toFixed(n < 1e4 ? 1 : 0).replace(/\.0$/, "") + "K" : String(n);
+const fmtName = f => f === "long" ? "Long" : f === "short" ? "Short" : "Either";
+
+/* ------------------------------------------------------------------ the PC: on or off */
+function pcSeen() { return S ? t(S.pc.at) : 0; }
+function pcState() {
+  if (!S) return checkingSince ? "wait" : "off";
+  if (Date.now() - pcSeen() < 65 * 6e4) return "on";       // it writes at least every hour
+  return checkingSince && Date.now() - checkingSince < 30e3 ? "wait" : "off";
+}
+function renderPc() {
+  const st = pcState(), el = $("pc");
+  el.className = "pc " + st;
+  el.querySelector("span").textContent = st === "on" ? "PC on" : st === "wait" ? "Checking…" : S ? `PC off · ${ago(pcSeen()).replace(" ago", "")}` : "No data yet";
+}
+
+/* ------------------------------------------------------------------ talking to ntfy */
+async function poll(topic, since) {
+  const r = await fetch(`${CFG.server}/${topic}/json?poll=1&since=${since}`, {cache: "no-store"});
+  if (!r.ok) throw new Error("ntfy " + r.status);
+  return (await r.text()).split("\n").filter(Boolean).map(l => { try { return JSON.parse(l); } catch (e) { return {}; } })
+    .filter(e => e.event === "message");
+}
+function take(ev, onUi) {
+  if (!ev || !ev.id || seen.has(ev.id)) return;
+  seen.add(ev.id);
+  const bits = String(ev.message || "").split(" ");
+  if (bits.length < 6 || bits[0] !== "AT1") return;
+  const [, kind, mid, i, n] = bits, data = bits.slice(5).join(" ");
+  let whole = data;
+  if (+n > 1) {
+    const p = parts[mid] = parts[mid] || {};
+    p[+i] = data;
+    if (Object.keys(p).length < +n) return;
+    whole = Array.from({length: +n}, (_, k) => p[k + 1]).join("");
+    delete parts[mid];
+  }
+  if (kind === "ui") { if (onUi) onUi(whole); return; }
+  if (kind !== "state") return;
+  const text = N.open("state", whole);
+  if (!text) return;
+  let obj; try { obj = JSON.parse(text); } catch (e) { return; }
+  if (S && t(obj.pc.at) < t(S.pc.at)) return;  // an older summary
+  S = obj;
+  store.set("state", S);
+  if (ev.time > lastTime) { lastTime = ev.time; store.set("lastTime", lastTime); }
+  checkingSince = 0;
+  readAcks();
+  checkUi();
+}
+async function refresh(manual) {
+  if (!CFG.server || syncing) { render(); return; }
+  syncing = true; spin(true);
+  try {
+    const since = lastTime ? Math.max(lastTime - 1, Math.floor(Date.now() / 1000) - 43200) : "12h";
+    for (const ev of await poll(CFG.out, since)) take(ev);
+    await resend();
+    if (S && Date.now() - pcSeen() > 10 * 6e4) ping(); else if (!S) ping();
+    listen();
+  } catch (e) {
+    if (manual) snack("No internet: showing the last update from your PC");
+  }
+  syncing = false; spin(false);
+  render();
+}
+function listen() {
+  if (!CFG.server || (es && es.readyState !== 2)) return;
+  try { if (es) es.close(); } catch (e) {}
+  es = new EventSource(`${CFG.server}/${CFG.out}/sse?since=${lastTime || "12h"}`);
+  const on = m => { try { take(JSON.parse(m.data)); render(); } catch (e) {} };
+  es.onmessage = on;
+  es.onerror = () => { try { es.close(); } catch (e) {} es = null; setTimeout(listen, 15e3); };
+}
+function ping() {
+  const last = store.get("pingAt", 0);
+  if (Date.now() - last < 3 * 6e4) return;
+  store.set("pingAt", Date.now());
+  checkingSince = Date.now();
+  send("ping", {}, null, true);
+  setTimeout(() => { checkingSince = 0; render(); }, 31e3);
+}
+
+/* ------------------------------------------------------------------ commands to the PC */
+async function post(cmd) {
+  const body = `AT1 cmd ${rid(8)} 1 1 ${N.seal("cmd", JSON.stringify(cmd))}`;
+  const r = await fetch(`${CFG.server}/${CFG.cmd}`, {method: "POST", body});
+  if (!r.ok) throw new Error("ntfy " + r.status);
+}
+async function send(op, args, label, quiet) {
+  const cmd = Object.assign({id: rid(), op, at: Date.now()}, args);
+  const item = Object.assign({}, cmd, {label, status: "sending"});
+  if (!quiet) { pending.push(item); store.set("pending", pending); render(); }
+  if (!CFG.server) { snack("Not connected to your PC (test mode)"); return; }
+  try {
+    await post(cmd);
+    item.status = "sent";
+    if (!quiet) snack(pcState() === "on" ? "Sent to your PC" : "Sent: your PC does it when it's back on");
+  } catch (e) {
+    item.status = "unsent";
+    if (!quiet) snack("No internet: it's sent when you're back online");
+  }
+  if (!quiet) { store.set("pending", pending); render(); }
+}
+async function resend() {
+  for (const p of pending.filter(p => p.status === "unsent" || p.status === "sending")) {
+    try { const {label, status, note, ...cmd} = p; await post(cmd); p.status = "sent"; } catch (e) { break; }
+  }
+  const old = Date.now() - 13 * 36e5;
+  pending = pending.filter(p => p.at > old || p.status === "unsent");
+  store.set("pending", pending);
+}
+function readAcks() {
+  if (!S || !S.acks) return;
+  for (const a of S.acks) {
+    const p = pending.find(x => x.id === a.id);
+    if (a.ok === null || a.ok === undefined) { if (p) { p.status = "running"; p.note = a.note; } continue; }
+    if (p) pending = pending.filter(x => x !== p);
+    if (!seenAcks.includes(a.id) && p) snack((a.ok ? "" : "⚠ ") + a.note);
+    if (!seenAcks.includes(a.id)) seenAcks = seenAcks.concat(a.id).slice(-60);
+  }
+  store.set("pending", pending); store.set("seenAcks", seenAcks);
+}
+const waiting = op => pending.filter(p => p.op === op);
+
+/* ------------------------------------------------------------------ the app updates itself */
+let uiTried = "";
+async function checkUi() {
+  if (!S || !S.pc.ui || S.pc.ui === CFG.uiVersion || uiTried === S.pc.ui || !CFG.server) return;
+  const want = uiTried = S.pc.ui;
+  const tryInstall = async () => {
+    let done = false;
+    for (const ev of await poll(CFG.ui, "12h")) {
+      seen.delete(ev.id);
+      take(ev, whole => { if (!done && N.installUi(whole, want) === want) done = true; });
+    }
+    return done;
+  };
+  try {
+    if (await tryInstall()) return updated();
+    if (Date.now() - store.get("uiAsked", 0) > 30 * 6e4) {
+      store.set("uiAsked", Date.now());
+      await post({id: rid(), op: "send_ui", at: Date.now()});
+      setTimeout(async () => { try { if (await tryInstall()) updated(); } catch (e) {} }, 20e3);
+    }
+  } catch (e) {}
+}
+function updated() { snack("App updated", "Open", () => N.reload()); setTimeout(() => N.reload(), 4000); }
+
+/* ------------------------------------------------------------------ helpers for videos */
+function vStatus(v) {
+  const now = Date.now();
+  if (v.s === "uploaded") {
+    if (v.p && t(v.p) > now) return {txt: `Goes public ${at(t(v.p))}`, c: "t", ic: "sched"};
+    return {txt: v.p ? "Public" : "On YouTube", c: "g"};
+  }
+  if (v.s === "running") return {txt: "Being made", c: "p"};
+  if (v.s === "rendered") {
+    const e = v.e || "";
+    if (/^Held/.test(e)) return {txt: "Held back · needs you", c: "e", ic: "warn", need: true};
+    if (/^Upload failed/.test(e)) return {txt: "Upload failed · retrying", c: "e", ic: "warn", need: true};
+    return {txt: "Not uploaded", c: "", need: true};
+  }
+  return {txt: v.s || "", c: ""};
+}
+const needsYou = () => (S ? S.videos : []).filter(v => v.s === "rendered");
+function thumb(v, cls = "thumb") {
+  const ph = icon(v.f === "long" ? "movie" : "short");
+  if (!v.y) return `<div class="${cls}">${ph}</div>`;
+  // YouTube answers with a small grey "…" picture for private and scheduled videos: show ours instead
+  return `<div class="${cls}" data-ph="${v.f === "long" ? "movie" : "short"}"><img src="https://i.ytimg.com/vi/${esc(v.y)}/mqdefault.jpg" loading="lazy"
+    onload="if(this.naturalWidth<200)noThumb(this)" onerror="noThumb(this)"></div>`;
+}
+function noThumb(img) { const box = img.parentNode; if (box) box.innerHTML = icon(box.dataset.ph || "short"); }
+const ytUrl = v => v.f === "short" ? `https://www.youtube.com/shorts/${v.y}` : `https://www.youtube.com/watch?v=${v.y}`;
+
+/* ------------------------------------------------------------------ screens */
+function homeView() {
+  if (!S) return `<div class="empty">${icon("pc")}<p class="title-m">Waiting for your PC</p>
+    <p>The first update arrives within a minute of AutoTube running on your PC.</p></div>`;
+  let h = "";
+  const st = pcState();
+  if (st === "off") h += `<div class="card warn row">${icon("info")}<div class="grow">Your PC is off or asleep. This is how things stood ${esc(ago(pcSeen()))}.
+    What you change here is done when it's back on.</div></div>`;
+  h += liveCard();
+  h += pauseCard();
+  const need = needsYou();
+  if (need.length) {
+    h += `<div class="label">Needs you</div>`;
+    for (const v of need.slice(0, 3)) h += needCard(v);
+  }
+  const c = S.channel || {};
+  if (c.subs !== undefined) h += `<div class="label">Channel</div><div class="stats">
+    <div class="stat"><b>${num(c.subs)}</b><span>Subscribers</span></div>
+    <div class="stat"><b>${num(c.views)}</b><span>Views</span></div>
+    <div class="stat"><b>${num(c.videos)}</b><span>Videos</span></div></div>`;
+  h += nextCard();
+  return h;
+}
+function liveCard() {
+  const L = S.live;
+  if (L && L.s === "running") {
+    const pct = Math.round((L.p || 0) * 100);
+    const stale = pcState() === "off";
+    const steps = STEPS.filter(([k]) => L.steps[k] || !(k === "thumbnail" && L.f === "short"));
+    const cur = steps.find(([k]) => (L.steps[k] || [])[0] === "active");
+    let list = "";
+    for (const [k, name] of steps) {
+      const [state, note] = L.steps[k] || ["pending", ""];
+      const ic = state === "done" ? "✓" : state === "failed" ? "✕" : state === "skipped" ? "–" : "";
+      list += `<li class="${state}"><span class="ic">${ic}</span><div class="grow"><div class="nm">${name}</div>${note ? `<div class="body-s">${esc(note)}</div>` : ""}</div></li>`;
+    }
+    return `<div class="card accent">
+      <div class="row"><span class="chip p" style="background:var(--surface);color:var(--primary)">${icon(L.f === "long" ? "movie" : "short")}${fmtName(L.f)}</span>
+        <span class="body-s" style="color:inherit;opacity:.8">${L.o === "you" ? "Started by you" : "Autopilot"}${L.st ? " · " + esc(dur((stale ? pcSeen() : Date.now()) - t(L.st))) : ""}</span></div>
+      <p class="title-m clamp2" style="margin-top:10px">${esc(L.t || "Choosing a topic…")}</p>
+      <div class="row" style="align-items:flex-end;margin-top:8px"><span class="big">${pct}<small style="font-size:22px">%</small></span>
+        <span class="grow" style="text-align:right;opacity:.85">${esc(stale ? "Last known step" : L.msg || "")}</span></div>
+      <div class="bar"><i style="width:${pct}%"></i></div>
+      ${stale ? `<div class="body-s" style="color:inherit">Your PC went quiet ${esc(ago(pcSeen()))}, during ${esc(cur ? cur[1] : "this video")}. It carries on when it's back.</div>` : ""}
+      <button class="toggle ${stepsOpen ? "open" : ""}" data-act="steps">${stepsOpen ? "Hide steps" : `Steps · now ${esc(cur ? cur[1] : "starting")}`}${icon("down")}</button>
+      ${stepsOpen ? `<ul class="steps">${list}</ul>` : ""}
+    </div>`;
+  }
+  let h = `<div class="card"><div class="row"><span class="title-m grow">Nothing being made right now</span></div>`;
+  if (L) {
+    const ok = L.s === "done";
+    h += `<div class="kv" style="margin-top:8px;border:0;padding-bottom:0"><span class="grow clamp2">Last: ${esc(L.t || "")}</span>
+      <span><span class="chip ${ok ? "g" : "e"}">${ok ? "Done" : "Failed"}</span></span></div>
+      <div class="body-s">${esc(L.fin ? ago(t(L.fin)) : "")}${!ok && L.err ? " · " + esc(L.err) : ""}</div>`;
+  }
+  return h + "</div>";
+}
+function pauseCard() {
+  const want = waiting("pause").concat(waiting("resume")).pop();
+  if (S.paused) {
+    const busy = want && want.op === "resume";
+    return `<div class="card bad"><div class="row">${icon("pause")}<div class="grow"><div class="title-m">Paused</div>
+      <div class="body-s" style="color:inherit">Since ${esc(ago(t(S.paused)))}. No new video starts; one being made waits at its next step.</div></div></div>
+      <div class="btns end"><button class="btn filled" data-act="resume" ${busy ? "disabled" : ""}>${icon("play")}${busy ? "Resuming…" : "Resume"}</button></div></div>`;
+  }
+  const busy = want && want.op === "pause";
+  return `<div class="btns" style="margin:-4px 0 12px"><button class="btn outlined" data-act="pause" ${busy ? "disabled" : ""}>${icon("pause")}${busy ? "Pausing…" : "Pause video making"}</button></div>`;
+}
+function needCard(v) {
+  const st = vStatus(v), up = pending.find(p => p.op === "upload" && p.vid === v.id);
+  return `<div class="card outlined"><div class="row" style="align-items:flex-start;gap:12px">${thumb(v)}
+      <div class="grow"><div class="title-m clamp2" style="font-size:15px">${esc(v.t)}</div>
+      <div class="chips"><span class="chip ${st.c}">${st.ic ? icon(st.ic) : ""}${esc(st.txt)}</span></div></div></div>
+    ${v.e ? `<p class="body-s" style="margin:10px 0 0">${esc(v.e)}</p>` : ""}
+    ${up ? `<p class="body-s" style="color:var(--primary);margin:10px 0 0">${esc(up.note || (up.status === "unsent" ? "Waiting for internet…" : "Sent to your PC…"))}</p>` :
+    `<div class="btns end"><button class="btn text" data-act="upload" data-vid="${v.id}" data-mode="draft">Upload as draft</button>
+      <button class="btn tonal" data-act="upload" data-vid="${v.id}" data-mode="schedule">${icon("upload")}Schedule</button></div>`}</div>`;
+}
+function nextCard() {
+  const runs = S.runs || [];
+  if (!runs.length) return "";
+  const topics = (S.topics || []).filter(q => q.w);
+  let h = `<div class="label">Next up</div><div class="list">`;
+  for (const [when, f, retry] of runs.slice(0, 3)) {
+    const q = topics.find(x => x.w === when && x.sl === f);
+    const ms = t(when), late = ms < Date.now();
+    h += `<div class="item"><div class="lead when">${esc(dayShort(ms))}<b>${hm(new Date(ms))}</b></div>
+      <div class="grow"><div class="clamp2 ${q ? "" : "muted"}">${q ? esc(q.t) : "The AI picks a topic"}</div>
+      <div class="chips"><span class="chip">${fmtName(f)}</span>${retry ? `<span class="chip t">Another try</span>` : ""}${late ? `<span class="chip t">${pcState() === "on" ? "Due now" : "When your PC is on"}</span>` : ""}</div></div></div>`;
+  }
+  return h + "</div>";
+}
+
+function videosView() {
+  if (!S) return homeView();
+  const all = S.videos || [];
+  const counts = {all: all.length, short: all.filter(v => v.f === "short").length, long: all.filter(v => v.f === "long").length, need: needsYou().length};
+  const pick = {all: () => true, short: v => v.f === "short", long: v => v.f === "long", need: v => v.s === "rendered"}[vfilter];
+  let h = `<div class="filters">${[["all", "All"], ["short", "Shorts"], ["long", "Long"], ["need", "Needs you"]]
+    .filter(([k]) => k !== "need" || counts.need).map(([k, n]) => `<button class="fchip ${vfilter === k ? "on" : ""}" data-act="vf" data-f="${k}">${n}</button>`).join("")}</div>`;
+  const list = all.filter(pick);
+  if (!list.length) return h + `<div class="empty">${icon("videos")}<p>No videos here yet</p></div>`;
+  h += `<div class="list">`;
+  for (const v of list) {
+    const st = vStatus(v);
+    h += `<button class="item press" data-act="video" data-vid="${v.id}">${thumb(v)}<div class="grow">
+      <div class="clamp2" style="font-weight:500">${esc(v.t)}</div>
+      <div class="chips"><span class="chip ${st.c}">${st.ic ? icon(st.ic) : ""}${esc(st.txt)}</span>${v.v !== undefined ? `<span class="chip">${num(v.v)} views</span>` : ""}</div>
+      </div></button>`;
+  }
+  return h + `</div><p class="body-s" style="text-align:center">The ${all.length} latest videos</p>`;
+}
+
+function topicsView() {
+  if (!S) return homeView();
+  const removing = new Set(waiting("remove_topic").map(p => p.topic.toLowerCase()));
+  const moving = waiting("move_top").map(p => p.topic.toLowerCase());
+  let items = (S.topics || []).map(q => Object.assign({}, q));
+  items.sort((a, b) => moving.includes(b.t.toLowerCase()) - moving.includes(a.t.toLowerCase()));
+  const adds = waiting("add_topic");
+  let h = `<p class="body-s" style="margin:4px 4px 12px">${S.queued} topic${S.queued === 1 ? "" : "s"} queued${S.research ? ` · researched ${esc(dayName(t(S.research)).toLowerCase())}` : ""}.
+    The autopilot makes them top first; tap one to move or remove it.</p>`;
+  if (!items.length && !adds.length) h += `<div class="empty">${icon("queue")}<p class="title-m">Nothing queued</p><p>The AI picks topics itself, and the weekly research adds more. Tap Add topic to choose one.</p></div>`;
+  else {
+    h += `<div class="list">`;
+    for (const p of adds.filter(p => p.first)) h += pendingTopic(p);
+    items.forEach((q, i) => {
+      const gone = removing.has(q.t.toLowerCase()), mv = moving.includes(q.t.toLowerCase());
+      const ms = t(q.w);
+      h += `<button class="item press ${gone ? "faded" : ""}" data-act="topic" data-i="${i}">
+        <div class="lead when">${q.w ? `${esc(dayShort(ms))}<b>${hm(new Date(ms))}</b>` : "Later"}</div>
+        <div class="grow"><div class="t clamp2">${esc(q.t)}</div>${q.a ? `<div class="body-s clamp1">${esc(q.a)}</div>` : ""}
+        <div class="chips"><span class="chip">${fmtName(q.f)}</span>${gone ? `<span class="chip e">Removing…</span>` : ""}${mv ? `<span class="chip t">Moving to the top…</span>` : ""}</div></div></button>`;
+    });
+    for (const p of adds.filter(p => !p.first)) h += pendingTopic(p);
+    h += `</div>`;
+  }
+  const used = new Set((S.topics || []).filter(q => q.w).map(q => q.w + q.sl));
+  const free = (S.runs || []).filter(([w, f]) => !used.has(w + f)).slice(0, 4);
+  if (free.length) {
+    h += `<div class="label">Then the AI picks the topic</div><div class="list">`;
+    for (const [w, f] of free) h += `<div class="item" style="min-height:56px"><div class="lead when">${esc(dayShort(t(w)))}<b>${hm(new Date(t(w)))}</b></div><div class="grow muted">${fmtName(f)}</div></div>`;
+    h += `</div>`;
+  }
+  return h;
+}
+const pendingTopic = p => `<div class="item"><div class="lead when">${p.first ? "Next" : "Last"}</div><div class="grow"><div class="clamp2">${esc(p.topic)}</div>
+  <div class="chips"><span class="chip">${fmtName(p.format)}</span><span class="chip t">${p.status === "unsent" ? "Waiting for internet" : "Waiting for your PC"}</span></div></div></div>`;
+
+function channelView() {
+  if (!S) return homeView();
+  const c = S.channel || {};
+  let h = "";
+  if (c.subs !== undefined) {
+    h += `<div class="stats"><div class="stat"><b>${num(c.subs)}</b><span>Subscribers</span></div>
+      <div class="stat"><b>${num(c.views)}</b><span>Views</span></div><div class="stat"><b>${num(c.videos)}</b><span>Videos</span></div></div>
+      <p class="body-s" style="margin:-4px 4px 8px">From YouTube, ${esc(ago(t(c.at)))}</p>`;
+    const top = (S.videos || []).filter(v => v.v !== undefined).sort((a, b) => b.v - a.v).slice(0, 5);
+    if (top.length) {
+      h += `<div class="label">Most viewed of the latest videos</div><div class="list">`;
+      for (const v of top) h += `<button class="item press" data-act="video" data-vid="${v.id}">${thumb(v)}<div class="grow"><div class="clamp2">${esc(v.t)}</div>
+        <div class="chips"><span class="chip p">${num(v.v)} views</span></div></div></button>`;
+      h += `</div>`;
+    }
+  } else h += `<div class="card">The channel's numbers arrive once YouTube is connected on your PC.</div>`;
+  h += `<div class="label">Schedule</div><div class="list">`;
+  for (const it of S.schedule || []) {
+    const days = it.days ? it.days.map(d => d[0].toUpperCase() + d.slice(1, 3)).join(", ") : "Every day";
+    h += `<div class="item" style="min-height:56px">${icon("sched")}<div class="grow"><b>${esc(it.time)}</b> · ${fmtName(it.format || "short")}</div><span class="body-s">${esc(days)}</span></div>`;
+  }
+  h += `</div><div class="label">Your PC</div><div class="card">
+    <div class="kv"><span>Computer</span><span>${esc(S.pc.name)}</span></div>
+    <div class="kv"><span>Status</span><span>${pcState() === "on" ? "On" : "Off or asleep"} · last update ${esc(ago(pcSeen()))}</span></div>
+    <div class="kv"><span>Updates sent today</span><span>${S.sent} of ${S.budget}</span></div>
+    <div class="kv"><span>AutoTube version</span><span>${esc(S.pc.v)}</span></div>
+    <div class="kv"><span>App screens</span><span>${esc(CFG.uiVersion)}${S.pc.ui && S.pc.ui !== CFG.uiVersion ? " · update coming" : " · up to date"}</span></div>
+    <div class="btns end"><button class="btn text" data-act="checkui">Check for app update</button></div></div>`;
+  return h;
+}
+
+/* ------------------------------------------------------------------ sheets */
+let sheetOpen = false;
+function openSheet(html) {
+  $("sheet").innerHTML = `<div class="handle"></div>${html}`;
+  sheetOpen = true; $("sheet").classList.add("on"); $("scrim").classList.add("on");
+  $("sheet").scrollTop = 0;
+}
+function closeSheet() {
+  sheetOpen = false; $("sheet").classList.remove("on"); $("scrim").classList.remove("on");
+  try { document.activeElement.blur(); } catch (e) {}
+}
+function videoSheet(id) {
+  const v = (S.videos || []).find(x => x.id === id);
+  if (!v) return;
+  const st = vStatus(v), up = pending.find(p => p.op === "upload" && p.vid === v.id);
+  openSheet(`${thumb(v, "big-thumb")}<h2 style="font-size:20px;line-height:28px">${esc(v.t)}</h2>
+    <div class="chips" style="margin-bottom:8px"><span class="chip">${fmtName(v.f)}</span><span class="chip ${st.c}">${st.ic ? icon(st.ic) : ""}${esc(st.txt)}</span></div>
+    <div class="card filled" style="padding:4px 16px">
+      <div class="kv"><span>Made</span><span>${esc(v.c ? at(t(v.c)) : "")}</span></div>
+      ${v.p ? `<div class="kv"><span>${t(v.p) > Date.now() ? "Goes public" : "Went public"}</span><span>${esc(at(t(v.p)))}</span></div>` : ""}
+      ${v.v !== undefined ? `<div class="kv"><span>Views</span><span>${v.v.toLocaleString()}</span></div>` : ""}
+      <div class="kv"><span>Number</span><span>#${v.id}</span></div></div>
+    ${v.e ? `<p class="body-s">${esc(v.e)}</p>` : ""}
+    <div class="btns">${v.y ? `<button class="btn tonal" data-act="url" data-url="${esc(ytUrl(v))}">${icon("play")}Watch</button>
+      <button class="btn outlined" data-act="url" data-url="https://studio.youtube.com/video/${esc(v.y)}/edit">${icon("open")}YouTube Studio</button>` : ""}
+      ${v.s === "rendered" && !up ? `<button class="btn text" data-act="upload" data-vid="${v.id}" data-mode="draft">Upload as draft</button>
+      <button class="btn filled" data-act="upload" data-vid="${v.id}" data-mode="schedule">${icon("upload")}Schedule</button>` : ""}</div>
+    ${up ? `<p class="body-s" style="color:var(--primary)">${esc(up.note || "Sent to your PC…")}</p>` : ""}`);
+}
+function uploadSheet(id, mode) {
+  const v = (S.videos || []).find(x => x.id === id);
+  if (!v) return;
+  const draft = mode === "draft";
+  openSheet(`<h2>${draft ? "Upload as a private draft?" : "Schedule it?"}</h2>
+    <p class="clamp2" style="font-weight:500">${esc(v.t)}</p>
+    <p class="muted">${draft ? "Only you can see it. Watch it in the YouTube Studio app, then make it public there if it's fine."
+      : "Your PC uploads it and sets it to go public at the next free publish time for " + (v.f === "long" ? "long videos" : "Shorts") + "."}
+      ${v.e && /^Held/.test(v.e) ? " It was held back because: " + esc(v.e.replace(/^Held for review: /, "").replace(/ Watch it, then click Upload if it's fine\.?$/, "")) : ""}</p>
+    ${pcState() === "on" ? "" : `<p class="body-s">Your PC is off now: it uploads when it's back on.</p>`}
+    <div class="btns end"><button class="btn text" data-act="close">Cancel</button>
+      <button class="btn filled" data-act="doupload" data-vid="${v.id}" data-mode="${mode}">${draft ? "Upload" : "Schedule"}</button></div>`);
+}
+function topicSheet(i) {
+  const q = (S.topics || [])[i];
+  if (!q) return;
+  openSheet(`<h2 style="font-size:20px;line-height:28px">${esc(q.t)}</h2>
+    <div class="chips" style="margin-bottom:8px"><span class="chip">${fmtName(q.f)}</span>${q.w ? `<span class="chip t">${icon("sched")}${esc(at(t(q.w)))}</span>` : ""}</div>
+    ${q.a ? `<p class="muted">${esc(q.a)}</p>` : ""}
+    <div class="btns end">
+      <button class="btn text danger" data-act="rmtopic" data-i="${i}">${icon("del")}Remove</button>
+      ${i > 0 ? `<button class="btn tonal" data-act="toptopic" data-i="${i}">${icon("up")}Make it next</button>` : ""}</div>`);
+}
+let draft = {fmt: "short", first: true};
+function addSheet() {
+  openSheet(`<h2>New topic</h2><p class="body-s">Your PC makes a video about it. Phrase it like a title viewers would click.</p>
+    <label class="field"><span>Topic</span><textarea id="f-topic" rows="2" maxlength="200" placeholder="Why does Agni-V need three stages?"></textarea></label>
+    <label class="field"><span>Angle (optional)</span><textarea id="f-angle" rows="3" maxlength="800" placeholder="The story, a surprising fact or a source to use"></textarea></label>
+    <div class="seg" id="f-fmt">${[["short", "Short"], ["long", "Long"], ["any", "Either"]].map(([k, n]) => `<button data-act="fmt" data-f="${k}" class="${draft.fmt === k ? "on" : ""}">${n}</button>`).join("")}</div>
+    <div class="switchrow" data-act="first"><div class="grow"><div style="font-weight:500">Make it next</div><div class="body-s">Otherwise it goes to the end of the list</div></div>
+      <div class="switch ${draft.first ? "on" : ""}" id="f-first"></div></div>
+    <div class="btns end" style="margin-top:20px"><button class="btn text" data-act="close">Cancel</button><button class="btn filled" data-act="addtopic">Add</button></div>`);
+  setTimeout(() => { try { $("f-topic").focus(); } catch (e) {} }, 320);
+}
+
+/* ------------------------------------------------------------------ snackbar */
+let snackTimer = 0;
+function snack(text, action, fn) {
+  $("snacktext").textContent = text;
+  const b = $("snackbtn");
+  b.classList.toggle("hidden", !action);
+  b.textContent = action || "";
+  b.onclick = () => { $("snack").classList.remove("on"); if (fn) fn(); };
+  $("snack").classList.add("on");
+  clearTimeout(snackTimer);
+  snackTimer = setTimeout(() => $("snack").classList.remove("on"), action ? 6000 : 4000);
+}
+
+/* ------------------------------------------------------------------ drawing */
+function render() {
+  renderPc();
+  const views = {home: homeView, videos: videosView, topics: topicsView, channel: channelView};
+  const keep = $("main").scrollTop;
+  $("view").innerHTML = `<div class="tab" data-tab="${tab}">${views[tab]()}</div>`;
+  if (render.last === tab) { $("view").firstChild.style.animation = "none"; $("main").scrollTop = keep; }
+  render.last = tab;
+  $("title").textContent = tab === "home" ? "AutoTube" : TABS.find(x => x[0] === tab)[1];
+  $("fab").classList.toggle("gone", tab !== "topics" || !S);
+  const need = needsYou().length;
+  $("nav").innerHTML = TABS.map(([k, n, ic]) => `<button class="${tab === k ? "on" : ""}" data-act="tab" data-tab="${k}">
+    <span class="ind">${icon(ic)}${k === "videos" && need ? `<span class="badge">${need}</span>` : ""}</span>${n}</button>`).join("");
+}
+function spin(on) { $("refresh").classList.toggle("spin", on); }
+function theme() {
+  const dark = !!N.isDark();
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  try { N.setBars(dark ? "#1A1110" : "#FFF8F6", dark ? "#271D1C" : "#FCEAE7", dark); } catch (e) {}
+}
+
+/* ------------------------------------------------------------------ taps */
+function ripple(el, e) {
+  if (!el || !e.touches && e.clientX === undefined) return;
+  const r = el.getBoundingClientRect(), s = Math.max(r.width, r.height);
+  const x = (e.clientX || r.left + r.width / 2) - r.left - s / 2, y = (e.clientY || r.top + r.height / 2) - r.top - s / 2;
+  const d = document.createElement("span");
+  d.className = "ripple"; d.style.cssText = `width:${s}px;height:${s}px;left:${x}px;top:${y}px`;
+  if (getComputedStyle(el).position === "static") el.style.position = "relative";
+  el.style.overflow = "hidden"; el.appendChild(d); setTimeout(() => d.remove(), 500);
+}
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (!el) return;
+  ripple(el, e);
+  const a = el.dataset.act, d = el.dataset;
+  if (a === "tab") { if (tab === d.tab) $("main").scrollTo({top: 0, behavior: "smooth"}); tab = d.tab; store.set("tab", tab); $("main").scrollTop = 0; render(); }
+  else if (a === "steps") { stepsOpen = !stepsOpen; store.set("stepsOpen", stepsOpen); render(); }
+  else if (a === "pause" || a === "resume") send(a, {}, a === "pause" ? "Pause" : "Resume");
+  else if (a === "upload") uploadSheet(+d.vid, d.mode);
+  else if (a === "doupload") { closeSheet(); send("upload", {vid: +d.vid, mode: d.mode}, "Upload"); }
+  else if (a === "video") videoSheet(+d.vid);
+  else if (a === "vf") { vfilter = d.f; render(); }
+  else if (a === "topic") topicSheet(+d.i);
+  else if (a === "rmtopic" || a === "toptopic") {
+    const q = S.topics[+d.i]; closeSheet();
+    send(a === "rmtopic" ? "remove_topic" : "move_top", {topic: q.t, format: q.f || "any"}, a === "rmtopic" ? "Remove" : "Move");
+  }
+  else if (a === "fmt") { draft.fmt = d.f; document.querySelectorAll("#f-fmt button").forEach(b => b.classList.toggle("on", b === el)); }
+  else if (a === "first") { draft.first = !draft.first; $("f-first").classList.toggle("on", draft.first); }
+  else if (a === "addtopic") {
+    const topic = $("f-topic").value.trim(), angle = $("f-angle").value.trim();
+    if (!topic) { $("f-topic").focus(); snack("Write the topic first"); return; }
+    closeSheet();
+    send("add_topic", {topic, angle, format: draft.fmt === "any" ? null : draft.fmt, first: draft.first}, "Add topic");
+  }
+  else if (a === "url") N.openUrl(d.url);
+  else if (a === "close") closeSheet();
+  else if (a === "checkui") { uiTried = ""; store.set("uiAsked", 0); if (S && S.pc.ui === CFG.uiVersion) snack("The app is up to date"); else checkUi(); }
+});
+$("scrim").onclick = closeSheet;
+$("fab").onclick = e => { ripple($("fab"), e); addSheet(); };
+$("refresh").onclick = e => { ripple($("refresh"), e); store.set("pingAt", 0); refresh(true); };
+$("main").addEventListener("scroll", () => $("appbar").classList.toggle("lifted", $("main").scrollTop > 4), {passive: true});
+
+/* pull to refresh */
+let pullY = null;
+$("main").addEventListener("touchstart", e => { pullY = $("main").scrollTop <= 0 ? e.touches[0].clientY : null; }, {passive: true});
+$("main").addEventListener("touchmove", e => {
+  if (pullY === null) return;
+  const dy = e.touches[0].clientY - pullY;
+  $("ptr").style.height = Math.max(0, Math.min(72, dy * 0.5)) + "px";
+  $("ptr").firstChild.style.transform = `rotate(${dy * 2}deg)`;
+}, {passive: true});
+$("main").addEventListener("touchend", () => {
+  if (pullY !== null && parseFloat($("ptr").style.height) >= 56) { store.set("pingAt", 0); refresh(true); }
+  $("ptr").style.height = "0"; pullY = null;
+}, {passive: true});
+
+/* the phone's back button and app switching (called from MainActivity) */
+window.onBack = () => {
+  if (sheetOpen) { closeSheet(); return true; }
+  if (tab !== "home") { tab = "home"; store.set("tab", tab); render(); return true; }
+  return false;
+};
+window.onAppResume = () => { theme(); refresh(false); };
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(false); });
+setInterval(() => { if (!document.hidden) render(); }, 30e3);  // "5 min ago" moves on
+
+theme();
+render();
+refresh(false);
+</script>
+</body>
+</html>

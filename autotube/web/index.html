@@ -258,6 +258,43 @@
   .pcs a { color: var(--accent); text-decoration: none; }
   .slot.other { opacity: .5; }
   @media (max-width: 640px) { .post-box { grid-template-columns: 1fr; } }
+  .dp { border-top: 1px solid var(--border); padding: 12px 0 4px; }
+  .dp:first-child { border-top: 0; padding-top: 2px; }
+  .dp.done { opacity: .55; }
+  .dp-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+  .dp-q { font-weight: 600; margin: 6px 0; }
+  .dp-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+  .dp-opt { border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 999px;
+            padding: 4px 10px; font-size: 12px; cursor: pointer; }
+  .dp-opt:hover { border-color: var(--accent); }
+  .nav-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent);
+               color: #fff; font-style: normal; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; box-sizing: border-box; }
+  .comments-card { max-width: 760px; }
+  .comments-card #growComments { margin-top: 14px; }
+  /* Comments tab: every comment, request and pin reminder in its own box */
+  #goldList .gc { border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); padding: 12px 14px;
+    margin-bottom: 12px; }
+  #goldList .gc:last-child { margin-bottom: 0; }
+  #goldList .gold-src { color: var(--muted, #9aa0aa); font-size: 12.5px; }
+  #goldList .gold-src a { color: inherit; }
+  #growComments .gc, #reqList .gc, #pinList .gc { border: 1px solid var(--border); border-radius: 12px;
+    background: var(--panel-2); padding: 12px 14px; margin-bottom: 12px; }
+  #growComments .gc:first-child, #reqList .gc:first-child, #pinList .gc:first-child { border-top: 1px solid var(--border);
+    padding-top: 12px; }
+  #growComments .gc:last-child, #reqList .gc:last-child, #pinList .gc:last-child { margin-bottom: 0; }
+  #growComments .gc textarea { background: var(--panel, var(--bg)); }
+  .gc { border-top: 1px solid var(--border); padding: 10px 0 4px; }
+  .gc:first-child { border-top: 0; padding-top: 2px; }
+  .gc-meta { font-size: 12px; color: var(--muted); }
+  .gc-text { margin: 4px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .gc textarea { width: 100%; min-height: 84px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+                 border-radius: 8px; padding: 6px 8px; font: inherit; resize: vertical; box-sizing: border-box; }
+  .gc .err { color: var(--bad, #e5484d); font-size: 12px; }
+  .gc .post-acts { align-items: center; margin-top: 6px; }
+  .gc .post-acts .btn { width: auto; padding: 8px 14px; margin: 0; line-height: 1.2; }
+  .gc .post-acts .link { margin-left: auto; font-size: 13px; }
+  .grow-list { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+  .grow-list li { margin: 3px 0; }
   .down { display: none; position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 20;
           width: min(92vw, 560px); background: var(--panel-2); border: 1px solid var(--bad); border-radius: 12px;
           padding: 12px 16px; box-shadow: 0 12px 40px rgba(0,0,0,.55); font-size: 13px; }
@@ -292,6 +329,32 @@
                 margin-bottom: 8px; }
   .side .chips { margin: 0; flex-direction: column; align-items: stretch; gap: 6px; }
   .side .chip { justify-content: flex-start; background: transparent; border-color: transparent; padding: 3px 0; }
+  /* Health bar, bottom left (user request, 9 Dec 2026): one score from the checks below it. Click to see every check;
+     closed, only the ones that need a look are listed. */
+  .health { display: block; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--border);
+            border-radius: 12px; padding: 10px 11px 9px; color: var(--text); font: inherit; cursor: pointer; }
+  .health:hover { border-color: var(--border-2); }
+  .health-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; }
+  .health-top .side-label { display: flex; align-items: center; gap: 6px; margin: 0; }
+  .health-top svg { width: 13px; height: 13px; fill: var(--hc, var(--muted)); }
+  .health-top b { font-size: 14px; font-variant-numeric: tabular-nums; color: var(--hc, var(--text)); }
+  .health-track { display: block; position: relative; height: 10px; border-radius: 999px; overflow: hidden;
+                  background: #24262d; box-shadow: inset 0 1px 2px rgba(0,0,0,.5); }
+  .health-fill { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--hc, var(--muted));
+                 box-shadow: 0 0 10px var(--hc, transparent); transition: width .6s ease, background-color .4s ease; }
+  .health-track::after { content: ""; position: absolute; inset: 0; pointer-events: none;  /* segment ticks + shine */
+    background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgba(14,15,18,.55) calc(10% - 1px) 10%),
+                linear-gradient(180deg, rgba(255,255,255,.18), transparent 60%); }
+  .health.ok { --hc: var(--ok); } .health.warn { --hc: var(--warn); } .health.bad { --hc: var(--bad); }
+  .health-sum { display: block; color: var(--muted); font-size: 12px; margin-top: 7px; }
+  .health-list { margin-top: 10px !important; max-height: 42vh; overflow-y: auto; scrollbar-width: thin; }
+  .health-list:empty { display: none; }
+  .side .health-list .chip { align-items: flex-start; flex-wrap: wrap; row-gap: 1px; }
+  .health-list .dot { margin-top: 4px; flex: none; }
+  .health-list .dot.warn { background: var(--warn); }
+  .health-list .chip small { flex-basis: 100%; padding-left: 14px; color: var(--muted); font-size: 11px; line-height: 1.35; }
+  .health-list .chip.ok small { display: none; }
+  @media (prefers-reduced-motion: reduce) { .health-fill { transition: none; } }
   .main { min-width: 0; padding: 22px 30px 60px; max-width: 1320px; }
   .topbar { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; min-height: 40px; }
   .topbar h1 { font-size: 24px; font-weight: 800; letter-spacing: -.3px; margin: 0; }
@@ -391,12 +454,24 @@
       <button data-tab="home"><svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z"/></svg><span>Dashboard</span></button>
       <button data-tab="create"><svg viewBox="0 0 24 24"><path d="M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z"/></svg><span>Create</span></button>
       <button data-tab="library"><svg viewBox="0 0 24 24"><path d="M3 5h14v14H3zM19 7h2v14H7v-2h12zM8 8.5v7l5.5-3.5z"/></svg><span>Content</span></button>
+      <button data-tab="comments"><svg viewBox="0 0 24 24"><path d="M4 4h16v12H8l-4 4zM7 8v2h10V8zm0 4v2h7v-2z"/></svg><span>Comments</span><i class="nav-badge" id="commentsBadge" hidden></i></button>
+      <button data-tab="posts"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zm3 4v2h8V7zm0 4v2h8v-2zm0 4v2h5v-2z"/></svg><span>Posts</span><i class="nav-badge" id="postsBadge" hidden></i></button>
       <button data-tab="autopilot"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5v5.2l4 2.4-.8 1.3L11 13V7z"/></svg><span>Autopilot</span></button>
       <button data-tab="stats"><svg viewBox="0 0 24 24"><path d="M4 20V10h3v10zm6.5 0V4h3v16zM17 20v-7h3v7z"/></svg><span>Analytics</span></button>
     </nav>
     <div class="side-foot">
-      <div class="side-label">Status</div>
-      <div class="chips" id="chips"></div>
+      <button class="health" id="health" type="button" aria-expanded="false" aria-controls="chips"
+              onclick="toggleHealth()" title="Show every check">
+        <span class="health-top">
+          <span class="side-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.7 4.5c2.1 0 3.6 1.1 4.3 2.4.7-1.3 2.2-2.4 4.3-2.4 3.7 0 5.8 3.8 4.3 7.2C19.5 16.4 12 21 12 21z"/></svg>Health</span>
+          <b id="healthPct">–</b>
+        </span>
+        <span class="health-track" role="meter" aria-label="App health" aria-valuemin="0" aria-valuemax="100" id="healthMeter">
+          <span class="health-fill" id="healthFill"></span>
+        </span>
+        <span class="health-sum" id="healthSum">Checking…</span>
+      </button>
+      <div class="chips health-list" id="chips"></div>
     </div>
   </aside>
 
@@ -439,6 +514,12 @@
             <div class="card-head"><h2>Autopilot</h2><a class="link" onclick="showTab('autopilot')">Schedule →</a></div>
             <div class="sub" id="homeNext"></div>
           </section>
+          <section class="card" id="growCard">
+            <div class="card-head"><h2>Growth</h2><a class="link" onclick="openReels()" title="Open the folder of Shorts ready for Instagram and Facebook Reels">Reels →</a></div>
+            <a class="sub" id="growWaiting" onclick="showTab('comments')" style="cursor:pointer;display:block">Loading…</a>
+            <a class="sub" id="postsWaiting" onclick="showTab('posts')" style="cursor:pointer;display:block;margin-top:6px"></a>
+            <div id="growQueued"></div>
+          </section>
         </div>
       </div>
       <div class="lib-head" style="margin-top:22px">
@@ -470,6 +551,47 @@
         <button class="btn" id="go">Generate video</button>
         <div class="hint" id="queueHint"></div>
         <div class="hint">You'll be taken to the Dashboard to follow it being made.</div>
+      </section>
+    </div>
+
+    <!-- Posts -->
+    <div class="panel" data-panel="posts">
+      <section class="card comments-card" id="dailyCard">
+        <div class="card-head"><h2>Today's posts</h2><a class="link" id="postsLink" target="_blank" rel="noopener">My Posts tab →</a></div>
+        <div id="dailyPosts"><div class="sub">Loading…</div></div>
+      </section>
+      <section class="card comments-card" id="milestoneCard" hidden style="margin-top:18px">
+        <div class="card-head"><h2>🎉 Milestone post</h2></div>
+        <div id="milestonePost"></div>
+      </section>
+      <section class="card comments-card" style="margin-top:18px">
+        <div class="card-head"><h2>Link Shorts to long videos</h2></div>
+        <div class="hint" style="margin-top:0">Each Short can send viewers to a long video ("Related video"). YouTube only lets you set it in
+          YouTube Studio: click <b>Open in Studio</b>, then under <b>Related video</b> pick the long video (<b>Copy title</b> to search for it), and <b>Save</b>.</div>
+        <div id="relatedList" style="margin-top:12px"><div class="sub">Loading…</div></div>
+      </section>
+    </div>
+
+    <!-- Comments -->
+    <div class="panel" data-panel="comments">
+      <section class="card comments-card">
+        <div class="card-head"><h2>Reply to comments</h2><a class="link" onclick="loadGrow(true)">Refresh</a></div>
+        <div class="hint" style="margin-top:0">New comments get a reply draft within about 20 minutes. Edit it if you like, then
+          Post reply; nothing is posted unless you click. Replies in the first hour after a video goes public help it most.</div>
+        <div id="growComments"><div class="sub">Loading…</div></div>
+      </section>
+      <section class="card comments-card" id="reqCard" hidden style="margin-top:18px">
+        <div class="card-head"><h2>💡 Topics viewers asked for</h2></div>
+        <div class="hint" style="margin-top:0">Found in the comments (the channel's first comment asks "what should we explain next?").
+          A video someone asked for turns them into a subscriber: the most-requested one is added to the topic list by
+          itself each day. <b>Make next</b> adds one sooner. The AI also sees these when it picks topics.</div>
+        <div id="reqList" style="margin-top:10px"></div>
+      </section>
+      <section class="card comments-card" id="pinCard" hidden style="margin-top:18px">
+        <div class="card-head"><h2>📌 Pin your question</h2></div>
+        <div class="hint" style="margin-top:0">The channel posted each video's question as its first comment. YouTube doesn't let apps pin
+          comments: click <b>Open comment</b>, then on the comment <b>⋮ → Pin</b>. A pinned question gets more replies.</div>
+        <div id="pinList" style="margin-top:10px"></div>
       </section>
     </div>
 
@@ -505,6 +627,14 @@
           <div class="hint" id="up-note"></div>
         </div>
       </section>
+      <section class="card" id="goldCard" style="margin-top:18px">
+        <div class="card-head"><h2>⛏️ Proven ideas from small channels</h2><a class="link" id="goldScout" onclick="goldScout()">Scout now</a></div>
+        <div class="hint" style="margin-top:0">Once a week AutoTube searches YouTube for videos with at least 5× more views than their
+          channel has subscribers (channels under 100k). Those took off because of the idea, not the channel. The AI turns the
+          ones that fit your channel into new topics, to be made better and fact-checked, never copied, and adds them to the top
+          of the topic list by itself. <span id="goldChecked"></span></div>
+        <div id="goldList" style="margin-top:10px"></div>
+      </section>
     </div>
 
     <!-- Content: Shorts and long videos, like YouTube Studio's Content page -->
@@ -537,6 +667,15 @@
         <button class="btn ghost" onclick="loadStats(true)">Refresh</button>
       </div>
       <div class="error" id="statsErr"></div>
+      <section class="card" id="reportCard" style="margin-bottom:18px">
+        <div class="card-head"><h2>This week: what worked</h2><a class="link" id="reportMake" onclick="makeReport()">Make it now</a></div>
+        <div id="report"><div class="sub">Loading…</div></div>
+      </section>
+      <section class="card" style="margin-bottom:18px">
+        <div class="card-head"><h2>Which videos bring subscribers · 90 days</h2></div>
+        <div class="hint" style="margin-top:0">Subscribers are what stands between you and monetization: these topics turn viewers into subscribers. The weekly report feeds this to the AI.</div>
+        <div id="subsList" style="margin-top:10px"><div class="sub">Loading…</div></div>
+      </section>
       <section class="card ypp" id="ypp" hidden>
         <div class="card-head"><h2>Road to monetization</h2>
           <a class="link" href="https://support.google.com/youtube/answer/72851" target="_blank" rel="noopener">YouTube's rules →</a></div>
@@ -709,6 +848,252 @@ async function copyPost(btn) {
   setTimeout(() => btn.textContent = "Copy text", 2000);
 }
 async function revealPostPicture(id) { await post(`/api/post/${id}/reveal`, {}); }
+
+// ---- Today's posts: a poll and a video post a day, ready to paste on the channel's Posts tab.
+async function copyText(text, btn, label) {
+  try { await navigator.clipboard.writeText(text); } catch (e) { return; }
+  if (btn) { const old = label || btn.textContent; btn.textContent = "Copied ✓"; setTimeout(() => btn.textContent = old, 1500); }
+}
+let dailyData = null;
+async function loadDailyPosts() {
+  let d;
+  try { const r = await fetch("/api/daily-posts"); if (!r.ok) throw 0; d = await r.json(); } catch (e) { return; }
+  dailyData = d;
+  const postsBtn = document.querySelector('#tabs button[data-tab="posts"]');
+  if (d.off) { $("dailyCard").hidden = true; postsBtn.hidden = true; $("postsWaiting").textContent = ""; return; }
+  postsBtn.hidden = false;
+  $("postsLink").href = d.posts_url || "https://studio.youtube.com";
+  const posted = d.posted || {};
+  dailyReady = (d.poll && !posted.poll ? 1 : 0) + (d.video && !posted.video ? 1 : 0);
+  const ready = dailyReady + milestoneReady;
+  $("postsBadge").hidden = !ready; $("postsBadge").textContent = String(ready);
+  $("postsWaiting").textContent = ready ? `📝 ${ready} channel post${ready === 1 ? "" : "s"} ready to paste →`
+    : (posted.poll || posted.video) ? "📝 Today's posts are done →" : "📝 Today's posts are being written →";
+  const mark = (which) => `<button class="btn ghost" onclick="markPosted('${which}', ${!posted[which]})">${posted[which] ? "Undo posted" : "Mark as posted"}</button>`;
+  let poll;
+  if (d.poll) {
+    poll = `<div class="dp ${posted.poll ? "done" : ""}">
+      <div class="dp-head"><span>1 · Poll${posted.poll ? " · posted ✓" : ""}</span><span>post around ${esc(d.poll_time)}</span></div>
+      <div class="dp-q">${esc(d.poll.question)}</div>
+      <div class="dp-opts">${d.poll.options.map((o, i) => `<button class="dp-opt" title="Copy this answer" onclick="copyText(dailyData.poll.options[${i}], this)">${esc(o)}</button>`).join("")}</div>
+      <div class="post-acts"><button class="btn ghost" onclick="copyText(dailyData.poll.question, this)">Copy question</button>${mark("poll")}</div>
+    </div>`;
+  } else {
+    poll = `<div class="dp"><div class="dp-head"><span>1 · Poll</span></div>
+      <div class="sub">${d.writing ? "The AI is writing today's poll…" : d.poll_error ? "Google's AI is busy; the poll is written in a few minutes." : "Writing today's poll…"}</div></div>`;
+  }
+  const video = d.video ? `<div class="dp ${posted.video ? "done" : ""}">
+      <div class="dp-head"><span>2 · Video post${posted.video ? " · posted ✓" : ""}</span><span>post around ${esc(d.video_time)}</span></div>
+      <div class="dp-q">${esc(d.video.title || "")}</div>
+      <div class="post-acts"><button class="btn ghost" onclick="showPost(${d.video.id})">Open post</button>
+        <button class="btn ghost" onclick="copyText(dailyData.video.text, this)">Copy text</button>${mark("video")}</div>
+    </div>` : `<div class="dp"><div class="dp-head"><span>2 · Video post</span></div>
+      <div class="sub">Appears once a new video has gone public on YouTube.</div></div>`;
+  $("dailyPosts").innerHTML = poll + video + `<div class="hint">Copy each part, open <b>My Posts tab</b> and click
+    <b>Create post</b>. For a poll, choose <b>Poll</b> and paste each answer into its own box. Tip: in YouTube Studio
+    you can schedule a post for later.</div>`;
+}
+async function markPosted(which, done) { await post("/api/daily-posts/posted", { which, done }); loadDailyPosts(); }
+
+// Grow card: comment reply drafts you approve one by one, plus what the autopilot queued from news and hit Shorts.
+let growData = null, growSig = "";
+const growErr = {};
+function ago(iso) {
+  if (!iso) return "";
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
+  return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+}
+async function loadGrow(force) {
+  let d;
+  try { const r = await fetch("/api/grow"); if (!r.ok) throw 0; d = await r.json(); } catch (e) { return; }
+  const waiting = d.can_reply ? d.comments.filter(c => c.status === "draft").length : 0;
+  const pins = d.pins || [];
+  const badge = $("commentsBadge"), todo = waiting + pins.length;
+  badge.hidden = !todo; badge.textContent = todo > 99 ? "99+" : String(todo);
+  $("pinCard").hidden = !pins.length;
+  renderGold(d);
+  const reqs = d.requests || [];
+  $("reqCard").hidden = !reqs.length;
+  const reqSig = JSON.stringify(reqs.map(r => r.key + r.count));
+  if (reqSig !== $("reqList").dataset.sig) {
+    $("reqList").dataset.sig = reqSig;
+    window.reqData = reqs;
+    $("reqList").innerHTML = reqs.map((r, i) => `<div class="gc">
+        <div class="gc-meta">${r.count} request${r.count > 1 ? "s" : ""}${r.examples && r.examples[0] ? ` · ${esc(r.examples[0].author)}: “${esc(r.examples[0].text.slice(0, 120))}”` : ""}</div>
+        <div class="gc-text"><b>${esc(r.topic)}</b></div>
+        <div class="post-acts"><button class="btn ghost" onclick="reqAct(${i}, 'short')">Make next as a Short</button>
+          <button class="btn ghost" onclick="reqAct(${i}, 'long')">As a long video</button>
+          <button class="btn ghost" onclick="reqAct(${i}, 'dismiss')">Dismiss</button></div></div>`).join("");
+  }
+  const pinSig = JSON.stringify(pins.map(p => p.video_id));
+  if (pinSig !== $("pinList").dataset.sig) {
+    $("pinList").dataset.sig = pinSig;
+    $("pinList").innerHTML = pins.map(p => `<div class="gc">
+        <div class="gc-meta">${esc(p.title)} · ${ago(p.posted)}</div>
+        <div class="gc-text">“${esc(p.text)}”</div>
+        <div class="post-acts"><a class="btn ghost" href="${esc(p.url)}" target="_blank" rel="noopener">Open comment ↗</a>
+          <button class="btn ghost" onclick="markPinned('${esc(p.video_id)}')">Pinned ✓</button></div></div>`).join("");
+  }
+  $("growWaiting").textContent = !d.can_reply ? "Reconnect YouTube to reply to comments here."
+    : waiting ? `💬 ${waiting} comment${waiting === 1 ? "" : "s"} waiting for your reply →`
+    : `💬 No comments waiting${d.posted_replies ? ` · ${d.posted_replies} ${d.posted_replies === 1 ? "reply" : "replies"} posted` : ""} →`;
+  const box = $("growComments");
+  if (!force && box.contains(document.activeElement)) return;  // don't wipe a reply you're editing
+  const sig = JSON.stringify([d.comments.map(c => c.id + c.status), d.news, d.sequels, d.reels, d.can_reply, d.fetching, growErr]);
+  if (!force && sig === growSig) return;
+  growSig = sig; growData = d;
+  if (!d.can_reply) {
+    box.innerHTML = `<div class="sub">Reconnect YouTube (Analytics → Reconnect) so AutoTube can read comments and post the replies you approve.</div>`;
+  } else if (!d.comments.length) {
+    box.innerHTML = `<div class="sub">${d.fetching ? "Looking for new comments…" : "No comments waiting. New ones get a reply draft here within about 20 minutes."}
+      ${d.posted_replies ? ` · ${d.posted_replies} ${d.posted_replies === 1 ? "reply" : "replies"} posted` : ""}</div>`;
+  } else {
+    box.innerHTML = d.comments.map(c => `<div class="gc" data-id="${esc(c.id)}">
+        <div class="gc-meta">${esc(c.author)} · ${ago(c.published)} · on “${esc(c.video_title || "a video")}”</div>
+        <div class="gc-text">${esc(c.text)}</div>
+        ${c.status === "skip-suggested" ? `<div class="gc-meta">Looks like spam or needs no answer. Write a reply if you want one.</div>` : ""}
+        <textarea aria-label="Your reply">${esc(c.draft || "")}</textarea>
+        ${growErr[c.id] ? `<div class="err">${esc(growErr[c.id])}</div>` : ""}
+        <div class="post-acts"><button class="btn" onclick="sendReply(this)">Post reply</button>
+          <button class="btn ghost" onclick="skipReply(this)">Skip</button>
+          <a class="link" href="https://www.youtube.com/watch?v=${encodeURIComponent(c.video_id || "")}&lc=${encodeURIComponent(c.id)}" target="_blank" rel="noopener">Open ↗</a></div>
+      </div>`).join("");
+  }
+  const items = [];
+  const watch = id => id ? ` · <a class="link" href="https://youtu.be/${encodeURIComponent(id)}" target="_blank" rel="noopener">Watch ↗</a>` : "";
+  // what a queued topic became: a video on YouTube, one waiting to upload, one being made, or a failed try
+  const became = (v, topic) => {
+    if (!v) return `queued next: <b>${esc(topic)}</b>`;
+    if (v.status === "failed") return `queued, but it couldn't be made: <b>${esc(topic)}</b>`;
+    if (v.status === "running") return `being made now: <b>${esc(topic)}</b>`;
+    const done = `made into <b>“${esc(v.title)}”</b>`;
+    if (!v.youtube_id) return `${done}, waiting to upload`;
+    const at = v.publish_at ? new Date(v.publish_at) : null;
+    return at && at > new Date()
+      ? `${done}, goes public ${at.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}${watch(v.youtube_id)}`
+      : `${done}, on YouTube${watch(v.youtube_id)}`;
+  };
+  (d.news || []).slice(0, 3).forEach(n => items.push(`<li>📰 Breaking news ${became(n.made, n.topic)} <span class="gc-meta">(${esc(n.headline)} · ${ago(n.queued)})</span></li>`));
+  (d.title_tests || []).slice(0, 2).forEach(t => items.push(`<li>🔁 Slow start (${Number(t.views_at_swap).toLocaleString()} views after ${t.hours} h): renamed “${esc(t.old)}” to <b>${esc(t.new)}</b>${watch(t.id)}</li>`));
+  (d.sequels || []).slice(0, 3).forEach(s => items.push(`<li>🔥 “${esc(s.title)}” took off (${Number(s.views).toLocaleString()} views): follow-up ${became(s.made, s.sequel)}</li>`));
+  $("growQueued").innerHTML = items.length ? `<div class="gc" style="border-top:1px solid var(--border);margin-top:10px"><div class="gc-meta">What the autopilot did by itself</div><ul class="grow-list">${items.join("")}</ul></div>`
+    : `<div class="hint">Breaking news and follow-ups to Shorts that take off are queued here automatically.</div>`;
+}
+// Posts tab: the milestone post and the Shorts -> long video links
+let milestoneData = null, relatedSig = "", dailyReady = 0, milestoneReady = 0;
+async function loadMilestone() {
+  let d; try { d = await (await fetch("/api/milestone-post")).json(); } catch (e) { return; }
+  const p = d.post; milestoneData = p;
+  milestoneReady = p && !p.posted ? 1 : 0;
+  const n = dailyReady + milestoneReady;
+  $("postsBadge").hidden = !n; $("postsBadge").textContent = String(n);
+  $("milestoneCard").hidden = !p;
+  if (!p) return;
+  $("milestonePost").innerHTML = `<div class="dp ${p.posted ? "done" : ""}">
+      <div class="dp-head"><span>Poll${p.posted ? " · posted ✓" : ""}</span><span>${Number(p.milestone).toLocaleString()} subscribers</span></div>
+      <div class="dp-q">${esc(p.text)}</div>
+      <div class="dp-opts">${p.options.map((o, i) => `<button class="dp-opt" title="Copy this answer" onclick="copyText(milestoneData.options[${i}], this)">${esc(o)}</button>`).join("")}</div>
+      <div class="post-acts"><button class="btn ghost" onclick="copyText(milestoneData.text, this)">Copy question</button>
+        <button class="btn ghost" onclick="markPosted('milestone', ${!p.posted}).then(loadMilestone)">${p.posted ? "Undo posted" : "Mark as posted"}</button></div>
+    </div>`;
+}
+async function loadRelated() {
+  let d; try { d = await (await fetch("/api/related")).json(); } catch (e) { return; }
+  const sig = JSON.stringify(d.links); if (sig === relatedSig) return; relatedSig = sig;
+  const todo = d.links.filter(l => !l.done);
+  window.relatedData = d.links;
+  $("relatedList").innerHTML = !d.links.length ? `<div class="sub">No Shorts with a matching long video yet.</div>`
+    : d.links.map((l, i) => `<div class="gc ${l.done ? "" : ""}" style="${l.done ? "opacity:.55" : ""}">
+        <div class="gc-meta">Short${l.done ? " · linked ✓" : ""}</div>
+        <div class="gc-text"><b>${esc(l.short_title)}</b> → ${esc(l.long_title)}</div>
+        <div class="post-acts"><a class="btn ghost" href="${esc(l.studio_url)}" target="_blank" rel="noopener">Open in Studio ↗</a>
+          <button class="btn ghost" onclick="copyText(relatedData[${i}].long_title, this)">Copy title</button>
+          <button class="btn ghost" onclick="markRelated('${esc(l.short_id)}', ${!l.done})">${l.done ? "Undo" : "Done"}</button></div>
+      </div>`).join("") + (todo.length ? "" : `<div class="hint">All linked. New Shorts appear here after they upload.</div>`);
+}
+async function markRelated(id, done) { await post("/api/related/done", { id, done }); relatedSig = ""; loadRelated(); }
+
+// Analytics tab: the weekly report
+let reportPoll = null;
+async function loadReport() {
+  let d; try { d = await (await fetch("/api/report")).json(); } catch (e) { return; }
+  $("reportMake").textContent = d.making ? "Making…" : "Make it now";
+  if (d.making && !reportPoll) reportPoll = setInterval(loadReport, 4000);
+  if (!d.making && reportPoll) { clearInterval(reportPoll); reportPoll = null; }
+  const r = d.report;
+  if (!r) { $("report").innerHTML = `<div class="sub">${d.making ? "Reading your Shorts and writing the report…" : d.error ? "Couldn't make it: " + esc(d.error) : "The first report is made on Sunday (or click Make it now)."}</div>`; return; }
+  const list = (arr, why) => arr.map((s, i) => `<li><b>${esc(s.title)}</b>: ${Number(s.views).toLocaleString()} views${s.viewed_pct ? `, ${s.viewed_pct}% watched` : ""}${why && why[i] ? `<div class="gc-meta">${esc(why[i])}</div>` : ""}</li>`).join("");
+  const subsRows = (r.compare || {}).subscribers || [];
+  const subsLine = subsRows.length ? `<div class="gc-meta" style="margin-top:6px"><b>Subscribers per 1,000 views:</b> ${subsRows.map(x => `${esc(x.group)} ${x.per_1000_views} (+${x.gained})`).join(" · ")}</div>` : "";
+  const cmp = subsLine + Object.entries(r.compare || {}).filter(([name, rows]) => name !== "subscribers" && rows.length > 1).map(([name, rows]) =>
+    `<div class="gc-meta" style="margin-top:6px"><b>${esc(name[0].toUpperCase() + name.slice(1))}:</b> ${rows.map(x => `${esc(x.group)} ${Number(x.median_views).toLocaleString()} (${x.shorts})`).join(" · ")}</div>`).join("");
+  $("report").innerHTML = `<div class="sub">Week of ${esc(r.day)} · ${r.shorts_compared} Shorts compared · a typical Short got ${Number(r.typical_views).toLocaleString()} views</div>
+    ${r.summary ? `<p style="margin:8px 0">${esc(r.summary)}</p>` : ""}
+    ${r.lessons && r.lessons.length ? `<div class="gc-meta" style="margin-top:6px">The AI now follows these lessons when it picks topics and writes:</div><ul class="grow-list">${r.lessons.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    ${r.winners && r.winners.length ? `<div class="gc-meta" style="margin-top:8px">🏆 Won</div><ul class="grow-list">${list(r.winners, r.winners_why)}</ul>` : ""}
+    ${r.losers && r.losers.length ? `<div class="gc-meta" style="margin-top:8px">📉 Lost</div><ul class="grow-list">${list(r.losers, r.losers_why)}</ul>` : ""}
+    ${cmp ? `<div class="gc-meta" style="margin-top:8px">Median views over 4 weeks (Shorts in brackets)</div>${cmp}` : ""}`;
+}
+async function loadSubs() {
+  let d; try { d = await (await fetch("/api/subscribers")).json(); } catch (e) { return; }
+  $("subsList").innerHTML = !d.videos.length ? `<div class="sub">${esc(d.note || "No subscribers from videos in the last 90 days yet.")}</div>`
+    : `<div class="sub">Net +${d.total} subscribers from videos in ${d.days} days</div><ul class="grow-list">` + d.videos.map(v =>
+      `<li><b>+${v.gained}</b> · ${esc(v.title)} <span class="gc-meta">(${Number(v.views).toLocaleString()} views · ${v.per_1000} per 1,000${v.pillar ? " · " + esc(v.pillar) : ""})</span></li>`).join("") + "</ul>";
+}
+async function makeReport() { await post("/api/report/make"); setTimeout(loadReport, 500); }
+
+async function sendReply(btn) {
+  const card = btn.closest(".gc"), id = card.dataset.id, text = card.querySelector("textarea").value.trim();
+  if (!text) { growErr[id] = "Write a reply first, or click Skip."; return loadGrow(true); }
+  btn.disabled = true; btn.textContent = "Posting…";
+  let r; try { r = await post("/api/grow/reply", { id, text }); } catch (e) { r = { error: "AutoTube Studio isn't answering." }; }
+  if (r && r.ok) delete growErr[id]; else growErr[id] = "Couldn't post: " + ((r && r.error) || "unknown error");
+  loadGrow(true);
+}
+async function reqAct(i, action) {
+  const r = reqData[i]; if (!r) return;
+  await post("/api/grow/request", { key: r.key, action });
+  $("reqList").dataset.sig = ""; loadGrow(true); if (action !== "dismiss") loadTopics();
+}
+function compactN(n) {
+  return n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n);
+}
+function renderGold(d) {
+  const ideas = d.gold || [];
+  $("goldChecked").textContent = d.gold_scouting ? "Searching now…" :
+    d.gold_checked ? `Last searched ${ago(d.gold_checked)}.` : "Not searched yet: it runs before the autopilot's next video.";
+  const sig = JSON.stringify([ideas.map(g => g.key + g.status), d.gold_scouting]);
+  if (sig === $("goldList").dataset.sig) return;
+  $("goldList").dataset.sig = sig;
+  window.goldData = ideas;
+  $("goldList").innerHTML = ideas.length ? ideas.map((g, i) => {
+    const s = g.source || {};
+    const acts = g.status === "new"
+      ? `<button class="btn ghost" onclick="goldAct(${i}, 'short')">Make next as a Short</button>
+         <button class="btn ghost" onclick="goldAct(${i}, 'long')">As a long video</button>
+         <button class="btn ghost" onclick="goldAct(${i}, 'dismiss')">Dismiss</button>`
+      : `<span class="sub">✓ In the topic list (${g.format === "long" ? "long video" : "Short"})</span>`;
+    return `<div class="gc">
+        <div class="gc-text"><b>${esc(g.topic)}</b> <span class="sub">· ${g.format === "long" ? "long video" : "Short"}</span></div>
+        <div class="sub" style="margin:4px 0 6px">${esc(g.angle || "")}</div>
+        <div class="gold-src">Proven by “${esc(s.title || "")}” · ${esc(s.channel || "")} · ${compactN(s.views || 0)} views,
+          ${compactN(s.subscribers || 0)} subscribers (${Math.round(s.ratio || 0)}×) · <a href="${esc(s.url || "#")}" target="_blank" rel="noopener">Watch ↗</a></div>
+        <div class="post-acts">${acts}</div></div>`;
+  }).join("") : `<div class="sub">${d.gold_scouting ? "Searching YouTube…" : "No ideas waiting."}</div>`;
+}
+async function goldAct(i, action) {
+  const g = goldData[i]; if (!g) return;
+  await post("/api/grow/gold", { key: g.key, action });
+  $("goldList").dataset.sig = ""; loadGrow(true); if (action !== "dismiss") loadTopics();
+}
+async function goldScout() {
+  const r = await post("/api/grow/gold", { action: "scout" });
+  if (r && r.error) alert(r.error);
+  $("goldList").dataset.sig = ""; loadGrow(true);
+}
+async function markPinned(id) { await post("/api/grow/pinned", { id }); loadGrow(true); }
+async function skipReply(btn) { await post("/api/grow/reply", { id: btn.closest(".gc").dataset.id, skip: true }); loadGrow(true); }
+async function openReels() { const r = await post("/api/grow/open-reels"); if (r && r.error) alert(r.error); }
 function closePost() { $("postModal").classList.remove("open"); }
 $("postModal").addEventListener("click", (e) => { if (e.target.id === "postModal") closePost(); });
 
@@ -736,6 +1121,30 @@ function renderYouTube(y) {
 
 const DAYS = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
 
+// ---- Health bar (bottom left): a score from the server's checks; closed, it lists only what needs a look
+let health = null, healthOpen = false;
+function toggleHealth() { healthOpen = !healthOpen; renderHealth(); }
+function renderHealth() {
+  const h = health;
+  if (!h) return;
+  const box = $("health");
+  box.classList.remove("ok", "warn", "bad");
+  box.classList.add(h.level);
+  box.setAttribute("aria-expanded", String(healthOpen));
+  box.title = healthOpen ? "Hide the checks" : "Show every check";
+  $("healthPct").textContent = `${h.score}%`;
+  $("healthFill").style.width = `${h.score}%`;
+  $("healthMeter").setAttribute("aria-valuenow", h.score);
+  $("healthMeter").setAttribute("aria-valuetext", `${h.score}%, ${h.problems ? `${h.problems} need a look` : "all good"}`);
+  $("healthSum").textContent = h.problems
+    ? `${h.problems} ${h.problems === 1 ? "thing needs" : "things need"} a look${healthOpen ? "" : " ▾"}`
+    : `All ${h.items.length} checks pass${healthOpen ? "" : " ▾"}`;
+  const shown = healthOpen ? h.items : h.items.filter(i => i.level !== "ok");
+  $("chips").innerHTML = shown.map(i =>
+    `<span class="chip ${i.level}" title="${esc(i.note)}"><span class="dot ${i.level}"></span>${esc(i.name)}<small>${esc(i.note)}</small></span>`
+  ).join("");
+}
+
 async function refresh() {
   let s;
   try {
@@ -750,8 +1159,8 @@ async function refresh() {
   failures = 0;
   $("down").classList.remove("open");
   const c = s.checks;
-  $("chips").innerHTML = [[`AI writer: ${s.writer_name}`, c.writer], ["Stock footage", c.footage], ["YouTube", c.youtube], ["FFmpeg", c.ffmpeg]]
-    .map(([n, ok]) => `<span class="chip"><span class="dot ${ok ? "ok" : ""}"></span>${n}</span>`).join("");
+  health = s.health || health;
+  renderHealth();
   if (!pillarsLoaded) {
     $("pillar").innerHTML += s.pillars.map(p => `<option>${esc(p)}</option>`).join("");
     $("upload").checked = s.upload_default; $("privacy").value = s.privacy_default;
@@ -999,7 +1408,7 @@ function showTab(name) {
   document.querySelectorAll("#tabs button").forEach(b => {
     const on = b.dataset.tab === name;
     b.classList.toggle("on", on); b.setAttribute("aria-current", on ? "page" : "false");
-    if (on) $("pageTitle").textContent = b.textContent.trim();
+    if (on) $("pageTitle").textContent = (b.querySelector("span") || b).textContent.trim();
   });
   try { localStorage.setItem("tab", name); } catch (e) {}
   if (name === "stats" || name === "home") loadStats(false);
@@ -1113,9 +1522,9 @@ async function loadStats(force) {
     : `<div class="up-empty">No data yet.</div>`;
 }
 
-refresh(); loadVideos(); loadTopics();
+refresh(); loadVideos(); loadTopics(); loadDailyPosts(); loadGrow(); loadMilestone(); loadRelated(); loadReport(); loadSubs();
 setInterval(refresh, 1500);
-setInterval(() => { loadVideos(); loadTopics(); }, 15000);
+setInterval(() => { loadVideos(); loadTopics(); loadDailyPosts(); loadGrow(); loadMilestone(); loadRelated(); }, 15000);
 </script>
 </body>
 </html>

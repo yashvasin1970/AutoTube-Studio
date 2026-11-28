@@ -21,6 +21,10 @@ channel:
       fallback_visuals: ["missile launch", "fighter jet", "warship", "submarine"]
       short_seconds: 65            # breakout India-defence Shorts run 75-90 s (vidIQ, 25 Nov 2026)
       follow_text: "Follow for India's defence stories"
+      weight: 4                    # share of videos: 4 of 6 (two of every three) - defence brings most views
+      short_style: footage         # Shorts: real jets, missiles and ships (6 Dec 2026: footage got the views)
+      providers: ["commons", "pixabay", "pexels"]   # no NASA: it has no Indian hardware, only look-alike rockets
+      series: "India's War Machines"   # Shorts are numbered episodes ("India's War Machines #14") with their own playlist
       playlist_title: "India's Missiles, Jets & Warships"
       playlist_description: "Short, surprising answers about India's DRDO missiles, IAF fighters and Indian Navy warships and submarines."
     - name: "ISRO & India's space race"
@@ -29,6 +33,10 @@ channel:
       fallback_visuals: ["rocket launch", "satellite orbit", "mission control", "moon surface"]
       short_seconds: 65            # breakout ISRO Shorts run 75-90 s (vidIQ, 25 Nov 2026)
       follow_text: "Follow for India's space race"
+      weight: 1
+      short_style: footage         # real rockets and launches
+      providers: ["commons", "pixabay", "pexels"]   # no NASA: its rockets are American (SLS, Falcon), not ISRO's
+      series: "India's Space Race"
       playlist_title: "ISRO & India's Space Race"
       playlist_description: "ISRO missions, Gaganyaan, Chandrayaan and India's space startups: what makes each one hard, first or cheaper."
     - name: "Mind-blowing science questions"
@@ -36,6 +44,9 @@ channel:
       category_id: 28
       fallback_visuals: ["galaxy stars", "planet earth orbit", "nature wildlife", "technology circuit"]
       follow_text: "Follow for a mind-blowing question daily"
+      weight: 1
+      short_style: animated        # drawn "what if" stories
+      series: "Mind-Blowing Questions"
       playlist_title: "Mind-Blowing Science Questions"
       playlist_description: "The why and how questions anyone would ask about space, nature and everyday technology, answered fast."
 
@@ -44,11 +55,59 @@ growth:                          # turning viewers into subscribers
   follow_seconds: 2.5
   subscribe_link: true           # descriptions get a one-tap subscribe link (youtube.com/@handle?sub_confirmation=1)
   playlists: true                # true = every upload goes into a public playlist per pillar (made the first time)
+  series: true                   # Shorts of a pillar with a "series" name are numbered episodes: a small badge with the
+                                 # hook ("INDIA'S WAR MACHINES #14"), the first line of the description, and that series'
+                                 # playlist. Turns one-off viewers into subscribers.
+  end_question: true             # a Short's last 3 seconds show the script's question (also the first comment), not
+  end_question_seconds: 3.0      # "like and subscribe": it brings comments without breaking the loop
+  sequels: true                  # a Short with 3x the views of a typical one (and 800+) 2-7 days after going public
+  sequel_factor: 3.0             # gets a follow-up topic queued next (at most sequels_per_day a day)
+  sequel_min_views: 800
+  sequels_per_day: 1
+  news: true                     # before each video, Google News is checked (at most every news_every_minutes) for a big
+  news_every_minutes: 90         # Indian defence/space story; one becomes a Short queued next that goes public
+  news_publish_minutes: 25       # this many minutes after upload, instead of waiting for a free publish time
+  news_searches: ["DRDO missile test", "ISRO launch", "Indian Air Force fighter jet", "Indian Navy warship",
+                  "Indian Army new weapon", "India hypersonic", "Gaganyaan"]
+  comment_replies: true          # new comments get reply drafts in AutoTube Studio; you approve each one (never automatic)
+  reels: true                    # each Short is also saved with a caption in <Desktop videos folder>/Reels ready,
+  reels_keep_days: 14            # ready for Instagram and Facebook Reels (older ones are removed)
+  weekly_report: true            # Sundays: which Shorts won and lost and why; the AI then follows its lessons
+  title_tests: true              # a Short well under typical views 24-72 h after going public gets title option #2
+  milestone_posts: true          # passing 100, 150, 200... subscribers: a celebration post + topic poll in Posts
+  ask_topics: true               # the first comment also asks "what should we explain next?" (long videos ask out
+                                 # loud at the end); requests show in the Comments tab
+  requests_auto_queue: true      # the most-requested topic is added to topics.txt by itself, requests_per_day a day
+  requests_per_day: 1
+  pin_reminders: false           # true = the Comments tab shows a "Pin your question" card for each new video
+  gold_mines: true               # weekly: YouTube is searched for "gold mine" videos (a channel under 100k subscribers
+  gold_every_days: 7             # whose video has 5x more views than it has subscribers: the idea made it work). The
+  gold_ratio: 5.0                # AI turns up to gold_per_week that fit the pillars into this channel's own topics;
+  gold_max_subscribers: 100000   # gold_auto_queue of them go to the top of topics.txt by themselves (any rest wait in
+  gold_min_views: 30000          # Studio's Autopilot tab). Each search uses 100 of the 10,000 daily YouTube API units.
+  gold_per_week: 3
+  gold_auto_queue: 3
+  gold_searches: ["DRDO missile", "Indian Air Force fighter jet", "Indian Navy submarine", "BrahMos", "ISRO mission",
+                  "science facts you didn't know"]
+
+topics:                          # when the AI picks a topic itself (topics.txt, news and sequels come first)
+  long_countdown_share: 0.5      # long videos as ranked countdowns ("Top 7 Indian Missiles Ranked by Speed")
+  short_versus_share: 0.25       # defence/space Shorts as "India vs the world" comparisons ("BrahMos vs Tomahawk")
+
+alerts:                          # phone alerts through the free ntfy app (Android/iPhone). Off while ntfy_topic is "".
+  ntfy_topic: "autotube-312144b59b40"  # in the app, subscribe to a name nobody could guess (it works like a password),
+                                 # e.g. "autotube-7f3k9q-alerts", and put the same name here. Alert texts (a title,
+                                 # the start of a comment) pass through the ntfy.sh server.
+  hits: true                     # a Short taking off (3x a typical one)
+  failures: true                 # a video that failed for good (not a busy AI/voice, which is retried by itself)
+  comments: true                 # comments waiting longer than comment_wait_minutes for your reply
+  comment_wait_minutes: 60
 
 llm:
   provider: "gemini"             # gemini = Google's free tier  |  claude = Anthropic (paid, best quality)
-  research: true                 # web fact-checking step (Claude: paid searches; Gemini: Google Search
-                                 # grounding; if the free tier refuses it, videos are written without it)
+  research: true                 # fact-checking step: the facts and specs from Wikipedia, plus the AI's own web
+                                 # search when it works (Gemini's free search usually times out: after 3 failures
+                                 # in a row it's skipped for 3 days)
 
   # --- Gemini (needs GEMINI_API_KEY in .env, free at https://aistudio.google.com)
   gemini_model: "gemini-3.6-flash"
@@ -72,6 +131,21 @@ voice:
   rate_short: "+10%"             # speaking speed for Shorts
   rate_long: "+3%"               # speaking speed for long videos
   pitch: "+0Hz"
+  expressive: true               # natural pacing: a beat after the hook question and before the reveal, short punchy
+                                 # lines a bit slower, the last line slower so it lands (false = every line the same)
+  backup_names: ["en-US-ChristopherNeural"]  # if the main voice fails, the whole video is recorded with this one
+  fallback_to_sapi: true         # if Microsoft's voice service is down: the offline Windows voice, so the slot isn't
+  sapi_name: "Microsoft David Desktop"  # lost; such a video is uploaded as a private draft for you to check
+  # How the voice should say names it gets wrong (captions keep the real spelling). Add your own: "Name": "say it"
+  pronunciations:
+    "BrahMos": "Brah-Moss"
+    "Su-30MKI": "Sukhoi thirty M K I"
+    "MKI": "M K I"
+    "Vyommitra": "Vyom-mitra"
+    "Gaganyaan": "Gagan-yaan"
+    "ISRO": "Isro"
+    "INS": "I N S"
+    "HAL": "H A L"
 
 formats:
   short:
@@ -80,6 +154,7 @@ formats:
     target_seconds: 45           # 22 Nov 2026: the channel's two best Shorts (1,299 and 1,217 views) are 44 s; shorter
                                  # Shorts are watched to the end and replayed more, which is what YouTube pushes
     style: animated              # footage = narration over real footage | animated = a drawn "what if" story
+                                 # (each pillar's short_style overrides this)
                                  # (shadow figure, illustrated scenes; free, made on this PC). Shorts switched to
                                  # animated on 25 Nov 2026 at the user's request; long videos stay footage.
     shot_seconds: 2.8            # how often the footage cuts
@@ -96,6 +171,11 @@ formats:
     shot_seconds: 7              # longer shots = fewer clips needed (~85 for 10 minutes)
     captions: "subtitles"        # bottom subtitles; "none" to disable
     uppercase_captions: false
+    progress_bar: true           # a thin bar along the bottom plus "3 OF 7 · CHAPTER" labels as chapters start
+    # Footage videos (long ones, and Shorts if style is footage) also get, unless set to false:
+    # cut_to_beat (shot changes land on the music's beat), sound_effects (jet roar, launch rumble, sonar ping...
+    # under matching shots; real recordings from assets/sfx/<kind>/ when you add them) and the key numbers
+    # popping up big on screen as they're said.
 
 captions:
   font_file: "assets/fonts/Poppins-ExtraBold.ttf"   # any .ttf works; falls back to Arial Black
@@ -108,6 +188,11 @@ visuals:
   # commons = Wikimedia Commons (no key; real footage and photos of named jets, missiles, ships, rockets)
   # pixabay / pexels need a key in .env; sources without a key are skipped.
   providers: ["nasa", "commons", "pixabay", "pexels"]
+  # A topic area can list its own sources (its `providers` under channel.pillars): NASA's library has no Indian
+  # missiles or rockets, so for those it only supplied SLS rockets and astronaut interviews (9 Dec 2026).
+  # Wikimedia allows apps 10 requests a minute, or 200 when the app's requests name a contact (an email or a web
+  # address). This is sent with every request to Wikipedia and Commons; empty = 10 a minute (slower, fewer real photos).
+  wikimedia_contact: "https://www.youtube.com/@beyond_horizon-j7y"
   ai_check: true                 # the AI looks at a frame of every shot and swaps ones that don't fit (1-3 requests)
   # With no footage (or no results) the app renders animated gradient backgrounds.
 
@@ -119,6 +204,29 @@ music:
 thumbnail:
   font_file: "assets/fonts/Anton-Regular.ttf"
   accent_color: "#FFD400"
+  # "X vs Y" videos get a split-screen cover: one picture per side, a VS badge, and a green tick on the side
+  # the video's answer favours (red cross on the other). false: the usual single-picture cover.
+  versus_split: true
+  # true = each cover gets a different layout (text on a highlight box, a strip, a name tag, a big outline or a side
+  # panel), accent colour and photo from the last ones (7 Dec 2026: a channel check found all 20 covers in one
+  # layout, which reads as mass produced). false = always the highlight-box layout in accent_color.
+  vary: true
+
+instagram:
+  # Each Short is also posted to Instagram as a Reel when it goes public on YouTube (from the "Reels ready" copy,
+  # with its caption). Needs INSTAGRAM_ACCESS_TOKEN in .env (README: "Post to Instagram"); without it, nothing happens.
+  post_reels: true
+  share_to_feed: true            # also show the Reel in your profile grid, not only the Reels tab
+  catch_up_days: 2               # Shorts that went public up to this long ago are still posted (no flood of old ones)
+  api_version: "v23.0"
+
+posts:
+  # Two posts a day for your channel's Posts tab, shown in AutoTube Studio (Home > Today's posts) ready to paste:
+  # a poll the AI writes about your recent topics, and the post of your newest public video. YouTube doesn't let
+  # apps publish posts, so you paste them (or schedule them in YouTube Studio). false = off.
+  daily: true
+  poll_time: "11:00"     # suggested posting times (lunch and evening, like the Shorts)
+  video_time: "19:30"
 
 upload:
   enabled: true                  # new videos upload to your channel automatically
@@ -134,11 +242,25 @@ upload:
   # 09:00 Short goes out at lunch, the 18:00 Short in the evening peak. (The 7-9 AM window would need Shorts made
   # the night before, so it isn't used.)
   # Three a day (3 Shorts a day since 23 Nov 2026): lunch, early evening and late evening on weekdays.
-  shorts_publish_times: ["mon,tue,wed,thu 13:00", "mon,tue,wed,thu 18:30", "mon,tue,wed,thu 20:30",
-                         "fri 16:00", "fri 18:00", "fri 20:00", "sat 10:30", "sat 13:00", "sat 17:00",
-                         "sun 12:00", "sun 15:00", "sun 17:30"]
+  # Five a day since 30 Nov 2026 (user: "clear the 1-week backlog"): ~25 Shorts were waiting up to a week to go
+  # public at 3 a day. With more times than Shorts made, a new Short goes out within a day. 16:00 and 20:00 added
+  # because the channel's best Shorts went public around then.
+  # 30 Nov 2026, from this channel's own results: Shorts that went public at 20:00 did best (median 813 views), 12:00
+  # and 16:00 well, 10:00 and 19:00 weakly. Small samples: keep measuring (autotube reschedule moves waiting Shorts
+  # into new times).
+  # One a day since 7 Dec 2026 (channel review: 104 Shorts in 90 days averaged 283 views; the channel was flooding
+  # its own winning format). 20:00 = this channel's best time. A day that already has as many Shorts going public
+  # as it has times here is full, so a new Short waits for the next free day. Was
+  # ["12:00", "14:00", "16:00", "18:00", "20:00"].
+  # Two a day since 9 Dec 2026 (user: 2 Shorts and 1 long a day): the 09:00 Short goes public at lunch, the 18:00
+  # one at 20:00 (this channel's best time). Was ["20:00"].
+  shorts_publish_times: ["12:00", "20:00"]
   # Long videos (1 a day): India's evening viewing, after the Shorts' evening slots; weekends a bit earlier.
   long_publish_times: ["mon,tue,wed,thu,fri 21:00", "sat,sun 20:00"]
+  # Extra times used only while long videos are backed up (the next free time above is more than a day away), so
+  # 2 a day go public until the backlog clears, then it's back to 1 a day by itself (user, 9 Dec 2026: long videos
+  # were booked 10+ days ahead). [] = off. shorts_catch_up_times works the same way for Shorts.
+  long_catch_up_times: ["mon,tue,wed,thu,fri 18:00", "sat,sun 16:00"]
   first_comment: true            # true = once a video is public, the channel asks viewers a question in the comments
   made_for_kids: false
   notify_subscribers: true
@@ -146,13 +268,19 @@ upload:
 
 autopilot:
   # Local times (24h). "days" is optional: mon tue wed thu fri sat sun
-  # Every day: 3 Shorts + 1 ten-minute video (changed 23 Nov 2026 at the user's request: Shorts bring the views;
-  # long videos take ~20 minutes and 400-700 MB of upload each and get few views yet).
+  # One Short a day since 7 Dec 2026 (channel review: one upload a day, the best idea, no filler; check after
+  # 5 uploads: if the average stays near 283 views the packaging is the problem, past 500 the flood was).
+  # Long videos are paused until the channel has 1,000 subscribers: 36 of them averaged 20 views. To bring them
+  # back, add: - { time: "12:00", format: long, days: [mon, wed, fri] }
+  # Was: Shorts at 09:00, 14:00 and 18:00, and a long video at 12:00 on Mon, Wed and Fri.
+  # 2 Shorts and 1 long video a day since 9 Dec 2026 (user request).
   schedule:
     - { time: "09:00", format: short }
     - { time: "12:00", format: long }
-    - { time: "14:00", format: short }
     - { time: "18:00", format: short }
+  # Don't make a new Short while this many are already waiting to go public (scheduled on YouTube), so each one
+  # goes out within a day or two of being made instead of joining a week-long backlog. 0 = no limit.
+  max_waiting_shorts: 2
   retry_failed_after_minutes: 20
   stay_awake: true               # keep Windows from sleeping while a video is being made (the screen may still turn off)
   # If a video failed because of a temporary problem (Google's free AI busy, the free voice service or
@@ -175,3 +303,9 @@ output:
   keep_work_files: false         # true keeps per-shot clips and audio for debugging
   desktop_folder: "AutoTube Videos"   # finished videos are saved in this Desktop folder ("" = off)
   delete_uploaded_after_days: 3  # delete local video files once they've been on YouTube this long (0 = never)
+
+# The AutoTube phone app (Android): see the live progress, the videos and Coming up on your phone, even when the
+# PC is off, and add topics, pause or upload from there. Build it with `autotube phone-app` (needs the Android SDK
+# and Java); this PC then sends its status through ntfy (encrypted, about 50-150 messages a day). false = stop.
+phone_app:
+  enabled: true

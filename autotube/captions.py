@@ -231,16 +231,145 @@ def _follow_style(font_name: str, width: int, height: int, colour: str) -> str:
             f"0,0,0,0,100,100,1,0,3,{round(16 * u, 1)},0,8,{round(70 * u)},{round(70 * u)},0,1")
 
 
-def _follow_events(start: float, end: float, text: str, width: int, height: int, ranked: bool) -> list[str]:
+def _follow_events(start: float, end: float, text: str, width: int, height: int, ranked: bool,
+                   y_share: float | None = None) -> list[str]:
     """The follow card: slides in over the last seconds of a Short, under where the hook text sat (lower when a
-    countdown's title bar and badge fill the top)."""
+    countdown's title bar and badge fill the top, or when the end question is above it)."""
     text = _escape(" ".join(text.split()).upper())
     if not text or end - start < 1.0:
         return []
-    y = round((0.43 if ranked else 0.17) * height)
+    y = round((y_share if y_share is not None else 0.43 if ranked else 0.17) * height)
     move = f"\\move({width // 2},{y - 40},{width // 2},{y},0,220)\\fad(160,0)"
     pulse = "\\t(900,1100,\\fscx106\\fscy106)\\t(1100,1300,\\fscx100\\fscy100)"
     return [f"Dialogue: 5,{_ass_time(start)},{_ass_time(end)},Follow,,0,0,0,,{{\\an8{move}{pulse}}}{text}"]
+
+
+def _ask_style(font_name: str, width: int, height: int) -> str:
+    vertical = height > width
+    u = (width if vertical else height) / 1080
+    # Like the hook (white on a dark box), a little smaller: a question is longer than a hook.
+    return (f"Style: Ask,{font_name},{round((84 if vertical else 70) * u)},&H00FFFFFF,&H000000FF,&H26000000,"
+            f"&H00000000,0,0,0,0,100,100,1,0,3,{round(18 * u, 1)},0,8,{round(70 * u)},{round(70 * u)},0,1")
+
+
+def _ask_events(start: float, end: float, text: str, width: int, height: int, highlight_color: str,
+                y_share: float) -> list[str]:
+    """The end question ("Would you land a Rafale on a highway?"): over a Short's last seconds, to get comments.
+    Its last word is in the highlight colour."""
+    words = _escape(" ".join(text.split()).upper()).split()
+    if not words or end - start < 1.0:
+        return []
+    body = " ".join(words[:-1] + [f"{{\\c&H{_bgr(highlight_color)}&}}{words[-1]}"])
+    y = round(y_share * height)
+    move = f"\\move({width // 2},{y - 40},{width // 2},{y},0,220)\\fad(160,0)"
+    return [f"Dialogue: 5,{_ass_time(start)},{_ass_time(end)},Ask,,0,0,0,,{{\\an8{move}}}{body}"]
+
+
+def _series_events(text: str, end: float, width: int, height: int) -> list[str]:
+    """The series badge ("INDIA'S WAR MACHINES #14"): small, at the top, while the hook is on screen."""
+    text = _escape(" ".join(text.split()).upper())
+    if not text or end < 1.0:
+        return []
+    y = round((0.09 if height > width else 0.08) * height)
+    return [f"Dialogue: 5,{_ass_time(0)},{_ass_time(end)},Follow,,0,0,0,,{{\\an8\\pos({width // 2},{y})"
+            f"\\fscx62\\fscy62\\fad(0,220)}}{text}"]
+
+
+def _callout_style(font_name: str, width: int, height: int, colour: str) -> str:
+    vertical = height > width
+    u = (width if vertical else height) / 1080
+    # Big, bold, in the highlight colour with a thick dark outline, so it reads over any footage.
+    return (f"Style: Callout,{font_name},{round((150 if vertical else 120) * u)},{_style_colour(colour)},&H000000FF,"
+            f"&H00000000,&H64000000,-1,0,0,0,100,100,2,0,1,{round(9 * u, 1)},{round(4 * u, 1)},5,0,0,0,1")
+
+
+_NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)")
+
+
+def _count_text(text: str, frac: float) -> str:
+    """The callout with its number counted up to `frac` of the way ("45,000 TONNES" at 0.5 -> "22,500 TONNES").
+    Years and whole numbers under 10 ("3X") don't count up (they'd look odd); decimals keep their places."""
+    m = _NUMBER.search(text)
+    if not m or frac >= 1:
+        return text
+    raw = m.group(1)
+    try:
+        value = float(raw.replace(",", ""))
+    except ValueError:
+        return text
+    rest = text[m.end():].strip().upper()
+    if (value < 10 and "." not in raw) or (1800 <= value <= 2100 and "," not in raw and not rest):
+        return text
+    decimals = len(raw.split(".")[1]) if "." in raw else 0
+    now = value * frac
+    shown = f"{now:,.{decimals}f}" if "," in raw else f"{now:.{decimals}f}"
+    return text[:m.start()] + shown + text[m.end():]
+
+
+def _callout_events(callouts: list[tuple[float, float, str]], width: int, height: int, y_share: float) -> list[str]:
+    """Key numbers ("MACH 2.8", "45,000 TONNES"): they pop in big as the narrator says them, the number counting
+    up over half a second, then hold and fade."""
+    events = []
+    x, y = width // 2, round(y_share * height)
+    steps, count_s = 9, 0.5
+    for start, end, text in callouts:
+        text = _escape(" ".join(text.split()).upper())
+        if not text or end - start < 0.8:
+            continue
+        counts = _NUMBER.search(text) is not None and _count_text(text, 0.0) != text
+        n = steps if counts else 1
+        for k in range(n):
+            a = start + count_s * k / steps if counts else start
+            b = start + count_s * (k + 1) / steps if counts else min(end, start + 0.12)
+            ease = 1 - (1 - (k + 1) / steps) ** 3 if counts else 1.0
+            scale = round(72 + 28 * ease)
+            events.append(f"Dialogue: 6,{_ass_time(a)},{_ass_time(b)},Callout,,0,0,0,,"
+                          f"{{\\an5\\pos({x},{y})\\fscx{scale}\\fscy{scale}}}{_count_text(text, ease if counts else 1)}")
+        hold_from = start + (count_s if counts else 0.12)
+        events.append(f"Dialogue: 6,{_ass_time(hold_from)},{_ass_time(end)},Callout,,0,0,0,,"
+                      f"{{\\an5\\pos({x},{y})\\fad(0,180)}}{text}")
+    return events
+
+
+def _progress_style(font_name: str, width: int, height: int) -> str:
+    u = height / 1080
+    return (f"Style: Prog,{font_name},{round(34 * u)},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,"
+            f"1,0,1,{round(2.5 * u, 1)},{round(1.5 * u, 1)},1,0,0,0,1")
+
+
+def _progress_events(total: float, chapters: list[tuple[float, str]], width: int, height: int,
+                     colour: str) -> list[str]:
+    """Long videos: a thin bar along the bottom that fills up over the whole video, a tick where each chapter
+    starts, and "3 OF 7 · CHAPTER NAME" for a few seconds as each chapter begins. Knowing how far along they
+    are and what's next keeps viewers from leaving midway."""
+    if total < 20:
+        return []
+    u = height / 1080
+    bar_h = max(4, round(6 * u))
+    y = height - bar_h
+    end = _ass_time(total)
+    rect = f"m 0 0 l {width} 0 l {width} {bar_h} l 0 {bar_h}"
+    events = [
+        # the track (dim), then the fill: the same bar scaled from 0 to full width over the whole video
+        f"Dialogue: 7,{_ass_time(0)},{end},Prog,,0,0,0,,{{\\an7\\pos(0,{y})\\bord0\\shad0\\1c&H000000&\\1a&H90&\\p1}}"
+        f"{rect}{{\\p0}}",
+        f"Dialogue: 8,{_ass_time(0)},{end},Prog,,0,0,0,,{{\\an7\\pos(0,{y})\\bord0\\shad0\\1c&H{_bgr(colour)}&"
+        f"\\fscx0\\t(0,{round(total * 1000)},\\fscx100)\\p1}}{rect}{{\\p0}}",
+    ]
+    marks = [(t, name) for t, name in chapters if 0 <= t < total - 5]
+    tick_w, tick_h = max(2, round(3 * u)), round(16 * u)
+    for t, _ in marks[1:]:
+        x = round(width * t / total)
+        events.append(f"Dialogue: 9,{_ass_time(0)},{end},Prog,,0,0,0,,{{\\an1\\pos({x},{height})\\bord0\\shad0"
+                      f"\\1c&HFFFFFF&\\1a&H20&\\p1}}m 0 0 l {tick_w} 0 l {tick_w} {tick_h} l 0 {tick_h}{{\\p0}}")
+    n = len(marks)
+    for k, (t, name) in enumerate(marks):
+        if k == 0:
+            continue  # the intro needs no label
+        label = _escape(f"{k + 1} OF {n} · {' '.join(name.split()).upper()}")
+        events.append(f"Dialogue: 9,{_ass_time(t + 0.2)},{_ass_time(min(total, t + 4.0))},Prog,,0,0,0,,"
+                      f"{{\\an7\\pos({round(40 * u)},{round(36 * u)})\\fad(250,400)}}{label}")  # clear of subtitles
+    return events
 
 
 def build_ass(scene_tokens: list[list[Token]], path: Path, *, style: str, width: int, height: int,
@@ -249,10 +378,18 @@ def build_ass(scene_tokens: list[list[Token]], path: Path, *, style: str, width:
               ranking_title: str = "", rank_color: str = "#E62E2E",
               hook: tuple[float, str] | None = None,
               follow: tuple[float, float, str] | None = None, follow_color: str = "#E62E2E",
-              pop_y: float = 0.63) -> Path:
+              pop_y: float = 0.63, ask: tuple[float, float, str] | None = None,
+              series: str = "", callouts: list[tuple[float, float, str]] | None = None,
+              progress: tuple[float, list[tuple[float, str]]] | None = None) -> Path:
     """`ranks`: (start, end, rank, item name) for each item of a ranked countdown video.
     `hook`: (end time, text) of the big opening hook text.
-    `follow`: (start, end, text) of the follow card over a Short's last seconds."""
+    `follow`: (start, end, text) of the follow card over a Short's last seconds.
+    `ask`: (start, end, question) shown over a Short's last seconds to get comments.
+    `series`: the series badge shown with the hook ("India's War Machines #14")."""
+    if ask and ranks:
+        follow = None  # a countdown's badges fill the top: the question takes the follow card's place
+    if series and not hook:
+        series = ""
     tokens = [t for scene in scene_tokens for t in scene]
     scale = width / 1080 if style == "word_pop" else height / 1080
     header = [
@@ -276,7 +413,10 @@ def build_ass(scene_tokens: list[list[Token]], path: Path, *, style: str, width:
         f"{round(140 * scale)},{round(140 * scale)},{round(60 * scale)},1",
         *(_rank_styles(font_name, width, height, highlight_color, rank_color) if ranks else []),
         *([_hook_style(font_name, width, height)] if hook else []),
-        *([_follow_style(font_name, width, height, follow_color)] if follow else []),
+        *([_follow_style(font_name, width, height, follow_color)] if follow or series else []),
+        *([_ask_style(font_name, width, height)] if ask else []),
+        *([_callout_style(font_name, width, height, highlight_color)] if callouts else []),
+        *([_progress_style(font_name, width, height)] if progress else []),
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -324,7 +464,16 @@ def build_ass(scene_tokens: list[list[Token]], path: Path, *, style: str, width:
         events += _rank_events(ranks, ranking_title, width, height)
     if hook:
         events += _hook_events(hook[1], hook[0], width, height, highlight_color, ranks, ranking_title)
+        if series and not ranks:  # a countdown's own title bar is at the top
+            events += _series_events(series, hook[0], width, height)
+    if ask:  # the question on top (in the middle for a countdown), the follow card under it
+        events += _ask_events(*ask, width, height, highlight_color, 0.43 if ranks else 0.16)
     if follow:
-        events += _follow_events(*follow, width, height, bool(ranks))
+        events += _follow_events(*follow, width, height, bool(ranks), 0.40 if ask and not ranks else None)
+    if progress:
+        events += _progress_events(progress[0], progress[1], width, height, highlight_color)
+    if callouts:  # above the captions; a countdown's badges fill the top, so a little lower there
+        events += _callout_events(callouts, width, height,
+                                  (0.40 if ranks else 0.32) if height > width else (0.42 if ranks else 0.30))
     path.write_text("\n".join(header + events) + "\n", encoding="utf-8")
     return path

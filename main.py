@@ -160,6 +160,11 @@ def cmd_schedule(args) -> int:
         if not row or row["status"] != "rendered":
             print(f"#{vid}: skipped (status: {row['status'] if row else 'not found'})")
             continue
+        twin = pipe.already_uploaded(vid)
+        if twin:  # 25 Nov 2026: two renders of one script were both scheduled and went public on 5 Dec
+            print(f"#{vid}: skipped: the same video (#{twin['id']}) is already on YouTube: "
+                  f"https://youtu.be/{twin['youtube_id']} (use `upload {vid}` for a deliberate second copy)")
+            continue
         when = next(s for s in slots if s > earliest)
         publish_at = when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
@@ -292,6 +297,82 @@ def cmd_uninstall_startup(args) -> int:
     return 0
 
 
+def cmd_ensure_autopilot(args) -> int:
+    from autotube.autopilot import ensure_running
+
+    print("Started the autopilot." if ensure_running() else "The autopilot is already running.")
+    return 0
+
+
+def cmd_install_wake(args) -> int:
+    from autotube.autopilot import install_wake
+
+    times = install_wake()
+    print("Done. While the PC is asleep and plugged in, Windows wakes it at:")
+    for hhmm, days in times:
+        print(f"  {hhmm}  {'every day' if len(days) == 7 else ', '.join(d[:3] for d in days)}")
+    print("Use Sleep (or close the lid) instead of Shut down or Sign out. After changing the schedule in\n"
+          "config.yaml, run this again so the wake-up times match.")
+    return 0
+
+
+def cmd_instagram(args) -> int:
+    """Check the Instagram connection; with --post, post the Shorts that are due now (--dry-run: only list them)."""
+    from autotube import instagram
+    from autotube.config import load_config
+
+    cfg = load_config()
+    if not instagram.is_configured():
+        print("Not connected: add INSTAGRAM_ACCESS_TOKEN to .env (README: Post to Instagram).")
+        return 1
+    acc = instagram.account(cfg)
+    print(f"Connected to Instagram as @{acc.get('username')} (account {acc.get('user_id')}).")
+    if args.post or args.dry_run:
+        done = instagram.post_due(cfg, limit=args.limit, dry_run=args.dry_run)
+        for vid, media in done:
+            print(f"  #{vid}: {media}")
+        print(f"{len(done)} Short(s) {'would be' if args.dry_run else 'were'} posted.")
+    return 0
+
+
+def cmd_reschedule(args) -> int:
+    """Move the Shorts waiting to go public to the earliest free publish times (after adding times), or with
+    --spread one per publish time (after cutting times)."""
+    import datetime as _dt
+
+    from autotube.pipeline import Pipeline
+
+    pipe = Pipeline()
+    spread = getattr(args, "spread", False)
+    moved = (pipe.spread_waiting if spread else pipe.reschedule_waiting)(args.format, dry_run=args.dry_run)
+
+    def local(s: str) -> str:
+        return _dt.datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone().strftime("%a %d %b %H:%M")
+
+    for vid, old, new in moved:
+        print(f"#{vid}: {local(old)}  ->  {local(new)}")
+    print(f"{len(moved)} video(s) {'would move' if args.dry_run else 'moved'}{'' if spread else ' earlier'}.")
+    return 0
+
+
+def cmd_uninstall_wake(args) -> int:
+    from autotube.autopilot import uninstall_wake
+
+    print("Removed the wake-ups." if uninstall_wake() else "There were no wake-ups set up.")
+    return 0
+
+
+def cmd_phone_app(args) -> int:
+    from autotube.config import load_config
+    from autotube.phoneapp import build
+
+    apk = build(load_config())
+    print(f"Built the phone app: {apk}")
+    print("Copy it to your Android phone and open it to install (allow installing apps from that source).")
+    print("It has this PC's phone key inside: keep it to yourself.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="autotube", description="Autonomous YouTube video studio")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -368,6 +449,25 @@ def main(argv: list[str] | None = None) -> int:
                    ).set_defaults(func=cmd_restore)
     sub.add_parser("install-startup", help="start autopilot at Windows login").set_defaults(func=cmd_install_startup)
     sub.add_parser("uninstall-startup", help="remove the login autopilot").set_defaults(func=cmd_uninstall_startup)
+    sub.add_parser("ensure-autopilot", help="start the background autopilot if none is running"
+                   ).set_defaults(func=cmd_ensure_autopilot)
+    sub.add_parser("install-wake", help="wake the PC from sleep before each scheduled video (Windows)"
+                   ).set_defaults(func=cmd_install_wake)
+    sub.add_parser("uninstall-wake", help="stop waking the PC for videos").set_defaults(func=cmd_uninstall_wake)
+    ig = sub.add_parser("instagram", help="check the Instagram connection (--post: post due Shorts as Reels now)")
+    ig.add_argument("--post", action="store_true")
+    ig.add_argument("--dry-run", action="store_true", help="only list the Shorts that would be posted")
+    ig.add_argument("--limit", type=int, default=2)
+    ig.set_defaults(func=cmd_instagram)
+    sub.add_parser("phone-app", help="build the AutoTube phone app (Android APK) for watching and steering from "
+                   "your phone").set_defaults(func=cmd_phone_app)
+    rs = sub.add_parser("reschedule", help="move videos waiting to go public to the earliest free publish times")
+    rs.add_argument("--format", "-f", choices=["short", "long"], default="short")
+    rs.add_argument("--dry-run", action="store_true", help="only show what would move")
+    rs.add_argument("--spread", action="store_true",
+                    help="one video per publish time from now on, oldest first (after cutting publish times; "
+                         "can move videos later)")
+    rs.set_defaults(func=cmd_reschedule)
 
     args = p.parse_args(argv)
     try:

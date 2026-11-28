@@ -29,7 +29,7 @@ DEFAULTS: dict[str, Any] = {
             "gemini_thinking": "medium",
             "model": "claude-opus-5-5", "effort": "high", "fallbacks": "default", "max_searches": 5},
     "voice": {"provider": "edge", "name": "en-US-AndrewMultilingualNeural",
-              "rate_short": "+10%", "rate_long": "+3%", "pitch": "+0Hz"},
+              "rate_short": "+10%", "rate_long": "+3%", "pitch": "+0Hz", "expressive": True},
     "formats": {
         "short": {"width": 1080, "height": 1920, "target_seconds": 50, "shot_seconds": 2.8,
                   "captions": "word_pop", "words_per_caption": 3, "uppercase_captions": True,
@@ -41,7 +41,8 @@ DEFAULTS: dict[str, Any] = {
                  "highlight_color": "#FFE135", "text_color": "#FFFFFF"},
     "visuals": {"providers": ["nasa", "pixabay", "pexels"]},
     "music": {"enabled": True, "folder": "assets/music", "volume_db": -20},
-    "thumbnail": {"font_file": "assets/fonts/Anton-Regular.ttf", "accent_color": "#FFD400"},
+    "thumbnail": {"font_file": "assets/fonts/Anton-Regular.ttf", "accent_color": "#FFD400", "versus_split": True},
+    "posts": {"daily": True, "poll_time": "11:00", "video_time": "19:30"},
     "upload": {"enabled": False, "privacy": "private", "made_for_kids": False, "min_footage_match": 0.6,
                "notify_subscribers": True, "contains_synthetic_media": False, "shorts_publish_times": []},
     "autopilot": {"schedule": [{"time": "09:00", "format": "short"}],

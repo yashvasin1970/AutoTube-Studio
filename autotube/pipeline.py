@@ -12,20 +12,21 @@ import re
 import shutil
 import time
 import traceback
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import computers, history, insights, pause, transfer, uploader, visualcheck
+from . import computers, history, insights, pause, transfer, uploader, variety, visualcheck, wikimedia
 from .captions import align, build_ass
 from .config import load_config, resolve
 from .demo import demo_script
 from .llm import (ScriptWriter, VideoScript, clean_hook, clean_post, clean_script, missing_key_message,
                   writer_status)
 from .making import Making
-from .media import Clip, ShotRequest, StockFootage, credits, subject_score
+from .media import Clip, ShotRequest, StockFootage, credits, exact_tokens, shows_exact, subject_score
 from .render import FPS, Shot, grab_frame, plan_shots, render_video
-from .thumbnail import make_thumbnail
+from .thumbnail import ACCENTS, LAYOUTS, make_thumbnail, make_versus_thumbnail, versus_names
 from .tts import Narration, prune_cache, synthesize
 from .utils import (OUTPUT_DIR, ROOT, data_home, desktop_dir, fmt_timestamp, font_family_name,
                     is_temporary_error, log, safe_filename, slugify, stay_awake)
@@ -256,11 +257,15 @@ class JobOptions:
                                      # Long videos are always footage.
 
 
+CATCH_UP_BEHIND_DAYS = 1  # upload.*_catch_up_times are used while the next free normal time is further off than this
+
+
 class Pipeline:
     def __init__(self, cfg: dict | None = None, on_progress: ProgressFn | None = None):
         self.cfg = cfg or load_config()
         self.progress = on_progress or (lambda msg, frac: None)
         self._mk: Making | None = None  # the making-of of the video being made
+        wikimedia.configure(self.cfg)  # the contact Wikimedia's requests carry (facts lookup and footage)
         history.init()
 
     # ---------------------------------------------------------------- helpers
@@ -283,9 +288,40 @@ class Pipeline:
                 if wanted.lower() in p["name"].lower():
                     return p
             log.warning("Pillar %r not found in config; picking automatically.", wanted)
+        weights = [max(0.0, float(p.get("weight", 1) or 0)) for p in pillars]
+        if sum(weights) <= 0:
+            weights = [1.0] * len(pillars)
+        # Each pillar gets its share of videos of this format (pillar "weight"; 6 Dec 2026: defence 4, the others 1,
+        # as defence brings most of the views). Recent videos count most (each older one 0.9 as much), and the
+        # pillar furthest below its share goes next; on a tie, the one used least recently. In a simulation this
+        # gave defence ~64% with never more than two in a row (counting only the last N videos made runs of 4).
+        used = [r["pillar"] for r in history.recent(120)
+                if r.get("format") == fmt and r.get("pillar") and r.get("status") != "failed"][:30]
+        recent = {p["name"]: 0.0 for p in pillars}
+        for age, name in enumerate(used):
+            if name in recent:
+                recent[name] += 0.9 ** age
+        seen = sum(recent.values()) or 1.0
+        total = sum(weights)
         last = history.pillar_last_used(fmt)
-        # Least recently used pillar first (never-used pillars win).
-        return min(pillars, key=lambda p: last.get(p["name"], ""))
+        oldest_first = sorted(range(len(pillars)), key=lambda i: last.get(pillars[i]["name"], ""))  # never used first
+        candidates = [i for i, w in enumerate(weights) if w > 0]
+        best = max(candidates, key=lambda i: (round(weights[i] / total - recent[pillars[i]["name"]] / seen, 6),
+                                              -oldest_first.index(i)))
+        return pillars[best]
+
+    def short_style(self, opts: JobOptions, fmt: str, pillar: dict, script: VideoScript | None = None) -> str:
+        """How a Short looks: "animated" (a drawn "what if" story) or "footage" (narration over real footage).
+        Long videos are always footage. Chosen in Studio or on the command line > a saved script's own style
+        > the pillar's short_style > formats.short.style. 6 Dec 2026: defence and ISRO Shorts are footage again
+        (real jets and rockets got the views), the science questions stay drawn."""
+        if fmt != "short":
+            return "footage"
+        if opts.style:
+            return opts.style.lower()
+        if script is not None:
+            return "animated" if any(s.setting for s in script.scenes) else "footage"
+        return str(pillar.get("short_style") or self.cfg["formats"]["short"].get("style") or "footage").lower()
 
     @staticmethod
     def _pop_queue(fmt: str) -> tuple[str, str, str | None, str] | None:
@@ -344,13 +380,31 @@ class Pipeline:
                 return Path(f)
         return None
 
-    def _pick_music(self, rng: random.Random) -> Path | None:
+    def _pick_music(self, rng: random.Random, script=None) -> Path | None:
+        """A track that matches the script's mood (tense, epic or curious; each track's mood is measured once, or
+        set in music.moods), else any track."""
         mcfg = self.cfg["music"]
         if not mcfg.get("enabled"):
             return None
         folder = resolve(mcfg.get("folder", "assets/music"))
         tracks = sorted(p for p in folder.glob("**/*") if p.suffix.lower() in MUSIC_EXTS) if folder.exists() else []
-        return rng.choice(tracks) if tracks else None
+        if not tracks:
+            return None
+        wanted = (getattr(script, "music_mood", "") or "").lower()
+        if wanted and mcfg.get("match_mood", True):
+            from . import beats
+
+            set_by_you = {str(k).lower(): str(v).lower() for k, v in (mcfg.get("moods") or {}).items()}
+            try:
+                fits = [t for t in tracks if (set_by_you.get(t.stem.lower()) or beats.track_mood(t)) == wanted]
+            except Exception as exc:
+                log.info("Couldn't match the music to the mood: %s", exc)
+                fits = []
+            if fits:
+                choice = rng.choice(fits)
+                log.info("Music mood: %s (%d matching tracks)", wanted, len(fits))
+                return choice
+        return rng.choice(tracks)
 
     @staticmethod
     def _chapters(script: VideoScript, narration: Narration) -> list[str]:
@@ -380,6 +434,60 @@ class Pipeline:
             return None
         seconds = float(gcfg.get("follow_seconds", 2.5))
         return (round(duration - seconds, 2), round(duration, 2), text)
+
+    @staticmethod
+    def _callouts(script, tokens, spans, hook_end: float, ask_start: float) -> list[tuple[float, float, str]]:
+        """(start, end, text) for each scene's key number ("MACH 2.8"): from the moment the narrator says the
+        number until a little after the scene, never over the opening hook or the end question, at least 3 s
+        apart."""
+        words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+                 "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"]
+        tens = {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+        out: list[tuple[float, float, str]] = []
+        for i, (scene, toks) in enumerate(zip(script.scenes, tokens)):
+            text = " ".join((scene.callout or "").split())
+            number = re.search(r"\d[\d,]*(?:\.\d+)?", text)
+            if i == 0 or not number or i >= len(spans):
+                continue
+            a, b = spans[i]
+            raw = number.group(0).replace(",", "")
+            lead = raw.split(".")[0]
+            spoken = {words[int(lead)]} if lead.isdigit() and int(lead) <= 20 else \
+                {w for w, v in tens.items() if str(v) == lead}
+            # when the narrator says the number: as digits ("2.8", "3,000") or in words ("three tonnes")
+            said = next((t.start for t in toks if re.sub(r"[^\d.]", "", t.text).rstrip(".") == raw
+                         or re.sub(r"[^\d]", "", t.text) == lead.lstrip("0") != ""), None)
+            if said is None:
+                said = next((t.start for t in toks if re.sub(r"[^a-z]", "", t.text.lower()) in spoken), None)
+            if said is None:
+                continue  # the line doesn't say that number: no callout (it would contradict the voice)
+            start = max(said, hook_end + 0.1, out[-1][1] + 0.4 if out else 0.0)
+            if out and start - out[-1][0] < 3.0:
+                continue
+            end = min(b + 0.4, start + 2.4, ask_start - 0.05)
+            if end - start >= 0.9:
+                out.append((round(start, 2), round(end, 2), text))
+        return out
+
+    def _end_question(self, fmt: str, script, duration: float) -> tuple[float, float, str] | None:
+        """growth.end_question: a Short's last seconds show the script's question for comments (on screen only, so
+        the last line still loops back into the first)."""
+        gcfg = self.cfg.get("growth") or {}
+        text = getattr(script, "end_question", "") or ""
+        if fmt != "short" or not gcfg.get("end_question", True) or not text or duration < 8:
+            return None
+        seconds = float(gcfg.get("end_question_seconds", 3.0))
+        return (round(duration - seconds, 2), round(duration, 2), text)
+
+    def _series(self, fmt: str, pillar: dict, vid: int) -> str:
+        """The pillar's series name and this video's episode number ("India's War Machines #14"): the pillar's
+        uploaded Shorts so far, plus this one. "" when the pillar has no series (config: pillars[].series)."""
+        name = (pillar or {}).get("series") or ""
+        if not name or fmt != "short":
+            return ""
+        done = sum(1 for r in history.recent(2000) if r["id"] != vid and r.get("format") == fmt
+                   and r.get("pillar") == pillar.get("name") and r.get("status") == "uploaded")
+        return f"{name} #{done + 1}"
 
     def _subscribe_line(self) -> str:
         """growth.subscribe_link: a link that opens the channel with YouTube's subscribe box already showing."""
@@ -523,20 +631,49 @@ class Pipeline:
                     mk.step("research", "skipped", "Done in the earlier try")
                 elif self.cfg["llm"].get("research"):
                     mk.step("research")
-                    self._step("Researching and fact-checking with web search", 0.05)
+                    from . import facts
+
+                    searched = False
+                    if facts.web_search_worth_trying():
+                        self._step("Researching and fact-checking with web search", 0.05)
+                        try:
+                            notes, sources = writer.research(topic, angle)
+                            searched = True
+                            facts.web_search_result(True)
+                        except Exception as exc:
+                            log.warning("Web search failed (%s); using Wikipedia's facts.", exc)
+                            facts.web_search_result(False)
+                    # Wikipedia's facts and specs either way: free, and the AI's web search usually times out.
+                    self._step("Reading the facts on Wikipedia", 0.07)
                     try:
-                        notes, sources = writer.research(topic, angle)
-                        mk.step("research", "done", f"{len(sources)} sources checked" if sources
-                                else "Done: no new facts found")
+                        wiki_notes, wiki_sources = facts.wikipedia_notes(topic, angle)
                     except Exception as exc:
-                        log.warning("Research step failed (%s); writing from model knowledge only.", exc)
-                        mk.step("research", "skipped", "Web search unavailable: written from the AI's own knowledge")
+                        log.warning("Couldn't read Wikipedia (%s).", exc)
+                        wiki_notes, wiki_sources = "", []
+                    if wiki_notes:
+                        notes = f"{notes.strip()}\n\n{wiki_notes}".strip()
+                        sources = list(sources) + wiki_sources
+                        log.info("Wikipedia facts: %s", ", ".join(s["title"][11:] for s in wiki_sources))
+                    if searched or wiki_notes:
+                        mk.step("research", "done", ("Web search and " if searched else "")
+                                + (f"Wikipedia: {', '.join(s['title'][11:] for s in wiki_sources)}" if wiki_notes
+                                   else "no Wikipedia article found"))
+                    else:
+                        log.warning("No research notes; writing from model knowledge only.")
+                        mk.step("research", "skipped", "No facts found: written from the AI's own knowledge")
                 else:
                     mk.step("research", "skipped", "Off")
                 mk.step("script")
                 if not earlier:
+                    style = self.short_style(opts, fmt, pillar)
+                    animated = style == "animated"
                     self._step("Writing the script", 0.12)
                     script = writer.write_script(topic, angle, pillar, fmt, notes, style=style)
+            if opts.script_path or earlier:  # a saved script is drawn or filmed the way it was written
+                style = self.short_style(opts, fmt, pillar, script)
+                animated = style == "animated"
+            if fmt == "short":
+                log.info("Style: %s", "animated (drawn)" if animated else "real footage")
             log.info("Script: %r, %d scenes, %d words", script.title, len(script.scenes), script.word_count())
             mk.set(title=script.title, ranking_title=script.ranking_title, words=script.word_count(),
                    scenes=[{"text": s.narration, "rank": s.rank, "label": s.rank_label} for s in script.scenes])
@@ -558,17 +695,27 @@ class Pipeline:
             # 4. voiceover -------------------------------------------------------
             mk.step("voice")
             self._step("Recording the voiceover", 0.2)
-            narration = synthesize([s.narration for s in script.scenes], workdir, self.cfg, fmt)
+            narration = synthesize([s.narration for s in script.scenes], workdir, self.cfg, fmt,
+                                   turn=script.turn_scene)
             mk.set(duration=round(narration.duration, 1))
             mk.step("voice", "done", f"{fmt_timestamp(narration.duration)} of narration")
 
             # 5. footage ---------------------------------------------------------
             mk.step("footage")
             self._step("Finding stock footage", 0.27)
+            music = self._pick_music(rng, script)  # picked now, so the cuts can land on its beat
             shots = plan_shots(narration.scene_spans, [s.visual_queries for s in script.scenes],
                                float(fcfg.get("shot_seconds", 4)), pillar.get("fallback_visuals") or [],
                                hook_shot_seconds=float(fcfg.get("hook_shot_seconds") or 0))
-            stock = StockFootage(self.cfg)
+            if music and not animated and fcfg.get("cut_to_beat", True):
+                from . import beats
+
+                info = beats.beat_info(music)
+                if info:
+                    moved = beats.snap_cuts(shots, beats.beat_times(info, narration.duration), FPS)
+                    log.info("Cut to the beat of %s (%.0f BPM): %d of %d cuts moved onto a beat", music.stem,
+                             60 / info["period"], moved, len(shots) - 1)
+            stock = StockFootage(self.cfg, providers=pillar.get("providers"))  # a topic area's own sources
             footage: dict = {"score": 0.0}
             thumb_pick: int | None = None
             sfx_path: Path | None = None
@@ -601,7 +748,8 @@ class Pipeline:
                 mk.step("check", "done", "Checked in the earlier try")
             elif stock.enabled:
                 stock.prune()
-                requests_ = [ShotRequest(queries=s.queries, seconds=s.frames / FPS, fallback=s.fallback)
+                requests_ = [ShotRequest(queries=s.queries, seconds=s.frames / FPS, fallback=s.fallback,
+                                         exact=script.scenes[s.scene].subject if s.scene < len(script.scenes) else "")
                              for s in shots]
                 # The video's visual vocabulary (concrete, filmable nouns). Narration is left out on
                 # purpose: generic words like "burns fast" matched barbecue clips by accident.
@@ -624,7 +772,9 @@ class Pipeline:
                                 visual = visualcheck.check_and_fix(
                                     shots=shots, requests=requests_, stock=stock, writer=ScriptWriter(self.cfg),
                                     title=script.title, topic=topic or script.title, fmt=fmt,
-                                    scene_lines=[s.narration for s in script.scenes], context=context,
+                                    # "[shows: HAL Tejas Mk1A]": a look-alike jet is rejected
+                                    scene_lines=[(f"[shows: {s.subject}] " if s.subject else "") + s.narration
+                                                 for s in script.scenes], context=context,
                                     orientation="portrait" if height > width else "landscape",
                                     min_side=min(width, height), seed=seed, workdir=workdir, width=width,
                                     height=height,
@@ -672,8 +822,13 @@ class Pipeline:
                 self._save_plan(workdir, plan_key, seed, shots, footage, thumb_pick)
 
             # 6. captions --------------------------------------------------------
+            series_label = self._series(fmt, pillar, vid) if (self.cfg.get("growth") or {}).get("series", True) else ""
+            if series_label:
+                log.info("Series: %s", series_label)
             style = (fcfg.get("captions") or "none").lower()
             ass_path = None
+            callouts: list[tuple[float, float, str]] = []
+            hook = None
             font_file = self._caption_font("captions")
             if style not in ("word_pop", "subtitles"):
                 mk.step("captions", "skipped", "Off")
@@ -695,6 +850,13 @@ class Pipeline:
                 hook = (max(1.6, min(3.2, narration.scene_spans[0][1])), hook_text) if hook_text else None
                 if hook:
                     log.info("Opening hook text: %s", hook_text)
+                ask = self._end_question(fmt, script, narration.duration)
+                # Key numbers pop up big as they're said (drawn videos have their own callouts)
+                callouts = [] if animated else self._callouts(script, tokens, narration.scene_spans,
+                                                               hook[0] if hook else 0.0,
+                                                               ask[0] if ask else narration.duration)
+                if callouts:
+                    log.info("Numbers on screen: %s", ", ".join(c[2] for c in callouts))
                 ass_path = build_ass(tokens, workdir / "captions.ass", style=style, width=width, height=height,
                                      font_name=font_name, text_color=ccfg.get("text_color", "#FFFFFF"),
                                      highlight_color=ccfg.get("highlight_color", "#FFE135"),
@@ -704,17 +866,34 @@ class Pipeline:
                                      rank_color=ccfg.get("rank_color", "#E62E2E"), hook=hook,
                                      follow=self._follow_card(fmt, pillar, narration.duration),
                                      follow_color=ccfg.get("rank_color", "#E62E2E"),
-                                     # animated Shorts: captions above the figure's head, not across its face
-                                     pop_y=0.545 if animated and height > width else 0.63)
+                                     ask=ask, series=series_label, callouts=callouts,
+                                     # long videos: a progress bar with "3 OF 7" chapter labels
+                                     progress=(narration.duration,
+                                               [(0.0 if i == 0 else narration.scene_spans[i][0], s.chapter)
+                                                for i, s in enumerate(script.scenes) if s.chapter])
+                                     if fmt == "long" and fcfg.get("progress_bar", True) else None,
+                                     # animated Shorts: captions between the icons and the figure's head
+                                     # (animate.Layout), not across its face
+                                     pop_y=0.50 if animated and height > width else 0.63)
                 badges = f", rank badges #{rank_spans[0][2]} to #{rank_spans[-1][2]}" if rank_spans else ""
                 mk.step("captions", "done", ("Word-by-word captions" if style == "word_pop" else "Subtitles")
                         + (f', opening text "{hook_text}"' if hook_text else "") + badges)
 
             # 7. render ----------------------------------------------------------
             mk.step("render")
-            music = self._pick_music(rng)
             if music:
                 log.info("Music: %s", music.name)
+            if sfx_path is None and fcfg.get("sound_effects", True):
+                try:  # a jet roar under a jet, a launch rumble under a launch...; a whoosh as each number lands
+                    from . import sfx
+
+                    sfx_path, placed = sfx.build(
+                        script.scenes, narration.scene_spans, narration.duration,
+                        [c[0] for c in callouts] + ([hook[0]] if hook else []), workdir / "effects.wav", seed=seed)
+                    if placed:
+                        log.info("Sound effects: %s", "; ".join(placed))
+                except Exception as exc:
+                    log.warning("Couldn't make the sound effects: %s", exc)
             final = folder / "video.mp4"
             pictures: dict = {}
 
@@ -730,8 +909,25 @@ class Pipeline:
                 sfx=sfx_path,
                 end_card=end_card if fmt == "short" and fcfg.get("thumbnail_last_frame", True) else None,
             )
+            # the last look before YouTube: nobody watches it first, so sound that drops out, a black or frozen
+            # picture, or the wrong size or length holds it back (see the upload step)
+            self._step("Checking the finished video", 0.9)
+            try:
+                from .finalcheck import check as final_check
+
+                flaws = final_check(final, narration.duration, width, height, voice=narration.wav)
+            except Exception as exc:  # a check that can't run must not stop a good video
+                log.warning("Couldn't run the final check: %s", exc)
+                flaws = []
             mk.step("render", "done", f"{len(shots)} shots, {width}×{height}"
-                    + (f", music: {music.stem}" if music else ""))
+                    + (f", music: {music.stem}" if music else "")
+                    + (f" · final check: {'; '.join(flaws)}" if flaws else " · final check passed"))
+            try:  # the next 2 weeks of videos pick other clips (regular viewers notice repeats)
+                from .media import remember_used
+
+                remember_used({s.clip.key for s in shots if s.clip and s.clip.provider != "anim"})
+            except Exception as exc:
+                log.debug("Couldn't note the clips used: %s", exc)
 
             # 8. thumbnail + metadata -------------------------------------------
             mk.step("thumbnail")
@@ -743,6 +939,14 @@ class Pipeline:
             meta["title_options"] = [t for t in script.title_options if t.strip() and t.strip() != script.title][:4]
             meta["post_text"] = script.post_text or fallback_post(script)
             meta["post_hashtags"] = list(script.hashtags[:3])
+            meta["end_question"] = getattr(script, "end_question", "") or ""
+            # for the weekly "what worked" report
+            meta["made_with"] = {"style": "animated" if animated else "footage", "music": music.stem if music else "",
+                                 "music_mood": script.music_mood, "numbers_on_screen": len(callouts),
+                                 "seconds": round(narration.duration, 1)}
+            if series_label:  # "India's War Machines #14" opens the description (the badge shows it on screen)
+                meta["series"] = series_label
+                meta["description"] = f"{series_label}\n\n{meta['description']}"
             if fmt == "short":  # the long video to link as this Short's "Related video" (set in YouTube)
                 meta["related_video"] = related_long_video(f"{script.title} {topic or ''}", pillar["name"])
             (folder / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -764,6 +968,19 @@ class Pipeline:
                     log.info("Saved to your Desktop: %s", placed)
             except Exception as exc:  # a full disk or locked file must not fail the video
                 log.warning("Couldn't move the video to the Desktop folder: %s", exc)
+            if fmt == "short":  # the same Short, with a caption, ready for Instagram and Facebook Reels
+                try:
+                    from . import growth
+
+                    reel = growth.save_reel(self.cfg, Path(final), meta["title"], list(script.hashtags),
+                                            meta.get("end_question", ""))
+                    if reel:
+                        log.info("Ready for Reels: %s", reel)
+                        meta["reel"] = str(reel)  # posted to Instagram once it's public on YouTube (instagram.py)
+                        (folder / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False),
+                                                              encoding="utf-8")
+                except Exception as exc:
+                    log.warning("Couldn't save the Reels copy: %s", exc)
 
             # 9. upload ----------------------------------------------------------
             do_upload = self.cfg["upload"].get("enabled") if opts.upload is None else opts.upload
@@ -772,10 +989,22 @@ class Pipeline:
             publish_at, draft_note = opts.publish_at, None
             if do_upload and not publish_at and not opts.privacy:
                 publish_at = self.short_publish_at(fmt)  # your viewers' busiest time (upload.*_publish_times)
+                if fmt == "short" and topic:
+                    from . import growth
+
+                    news_at = growth.news_publish_at(topic, self.cfg)  # breaking news can't wait days in line
+                    if news_at:
+                        publish_at = news_at
+                        log.info("Breaking-news Short: goes public at %s instead of the next free time.", news_at)
                 if publish_at and footage["score"] < min_match:  # weak footage: a draft to check, not scheduled
                     draft_note = (f"Not scheduled: only {footage.get('good', 0)} of {footage.get('shots', 0)} shots "
                                   f"clearly match the script (footage score {footage['score']:.0%}). It's a private "
                                   "draft: watch it, then publish it in YouTube Studio if it's fine.")
+                    publish_at = None
+                if publish_at and getattr(narration, "voice_used", "") == "sapi":
+                    draft_note = ("Not scheduled: Microsoft's voice service was down, so this was voiced with the "
+                                  "offline Windows voice. It's a private draft: listen to it, then publish it in "
+                                  "YouTube Studio if it's fine (or delete it).")
                     publish_at = None
             going_public = privacy != "private" or bool(publish_at)  # scheduled = public later
             skipped = None if do_upload else "Upload is off"
@@ -787,7 +1016,20 @@ class Pipeline:
                 history.update(vid, error=note)
                 log.warning(note)
                 do_upload, skipped = False, "Held for review: the footage doesn't fit well enough to go public"
-            twin = self.already_uploaded(vid) if do_upload else None
+            if do_upload and flaws:  # the final check found it broken: never let it reach YouTube on its own
+                note = (f"Held for review: the final check found that {'; '.join(flaws)}. Watch it, then click "
+                        "Upload if it's fine.")
+                history.update(vid, error=note)
+                log.warning(note)
+                do_upload, skipped = False, "Held for review: the final check found a problem"
+                try:
+                    from . import alerts
+
+                    alerts.send(self.cfg, "⏸️ A video was held back", f"#{vid} {meta['title']}: {'; '.join(flaws)}",
+                                ["pause_button"], "", 4, f"held:{vid}")
+                except Exception as exc:
+                    log.debug("Couldn't send the held-back alert: %s", exc)
+            twin =self.already_uploaded(vid) if do_upload else None
             if twin:  # a re-render or a repeated topic must not become a second copy on the channel
                 note = self._twin_note(twin)
                 history.update(vid, error=note)
@@ -819,6 +1061,13 @@ class Pipeline:
             log.debug(traceback.format_exc())
             outcome = self._give_back(vid, topic_line, exc) if topic_line else None
             mk.finish(False, error=str(exc)[:600], topic_outcome=outcome)
+            if not is_temporary_error(exc):  # a busy AI or voice service is retried by itself: no alert for that
+                try:
+                    from . import alerts
+
+                    alerts.failed(self.cfg, f"#{vid} {topic or fmt}", str(exc))
+                except Exception:
+                    pass
             raise
         finally:
             mk.stop()
@@ -884,6 +1133,12 @@ class Pipeline:
         if picture and picture.exists() and not (folder / f"{base} (post picture).jpg").exists():
             shutil.copy2(picture, folder / f"{base} (post picture).jpg")
         return video
+
+    def post_reels(self) -> int:
+        """instagram: post the Shorts that went public on YouTube to Instagram as Reels (needs the token)."""
+        from . import instagram
+
+        return len(instagram.post_due(self.cfg))
 
     def cleanup_old_videos(self) -> int:
         """Delete the local video files of videos that have been safely on YouTube for a few days
@@ -1025,11 +1280,18 @@ class Pipeline:
     def maintenance(self) -> None:
         """Run before scheduled jobs: tidy up cut-off videos, catch up on failed uploads, free disk space."""
         for task in (self.mark_interrupted, self.retry_failed_uploads, self.schedule_drafts, self.post_first_comments,
-                     self.fill_playlists, self.cleanup_old_videos, self.cleanup_work, prune_cache, transfer.backup):
+                     self.fill_playlists, insights.learn_openings, self.post_reels, self.cleanup_old_videos,
+                     self.cleanup_work, prune_cache, transfer.backup):
             try:
                 task()
             except Exception as exc:
                 log.warning("%s skipped: %s", task.__name__, exc)
+        try:  # breaking news queued next, sequels to hit Shorts, comment reply drafts (growth.py)
+            from . import growth
+
+            growth.before_video(self.cfg)
+        except Exception as exc:
+            log.warning("Growth checks skipped: %s", exc)
 
     def fill_playlists(self, limit: int = 300, dry_run: bool = False) -> list[tuple[str, str]]:
         """growth.playlists: every uploaded video goes into a public playlist named after its content pillar (made
@@ -1051,7 +1313,8 @@ class Pipeline:
                 meta = None
             if meta is None or meta.get("playlist"):
                 continue
-            title = pillar.get("playlist_title") or pillar["name"]
+            # the pillar's series playlist ("India's War Machines") for Shorts in a series, else the pillar's
+            title = (meta.get("series") or "").rsplit(" #", 1)[0] or pillar.get("playlist_title") or pillar["name"]
             if not dry_run:
                 try:
                     meta["playlist"] = uploader.add_to_playlist(row["youtube_id"], title,
@@ -1099,6 +1362,8 @@ class Pipeline:
     def first_comment_text(meta: dict) -> str | None:
         """The question the channel asks under its own video, to get viewers commenting: the channel post's closing
         question (written to invite comments), without links or hashtags."""
+        if meta.get("end_question"):  # the question shown at the end of the Short
+            return meta["end_question"]
         post = clean_post(meta.get("post_text") or "")
         sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", post) if s.strip()]
         questions = [s for s in sentences if s.endswith("?") and len(s.split()) >= 4]
@@ -1120,6 +1385,10 @@ class Pipeline:
             except (OSError, ValueError):
                 continue
             text = self.first_comment_text(meta)
+            ask = (self.cfg.get("growth") or {}).get("ask_topics", True)
+            if text and ask:  # viewers say what they want next: requests are collected in the Comments tab
+                text += ("\n\n💡 What should we explain next? Comment a topic: we make the most-requested ones."
+                         if isinstance(ask, bool) else f"\n\n{ask}")
             if text and not meta.get("first_comment"):
                 todo.append((row, meta_path, meta, text))
         if not todo:
@@ -1131,6 +1400,8 @@ class Pipeline:
                 continue  # still private or scheduled: comment once it's out
             if not dry_run:
                 meta["first_comment"] = uploader.post_comment(row["youtube_id"], text)
+                meta["first_comment_text"] = text
+                meta["first_comment_at"] = dt.datetime.now(dt.timezone.utc).isoformat()  # the Studio's pin reminder
                 meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
                 log.info("Asked viewers under #%d: %s", row["id"], text)
             done.append((row["youtube_id"], text))
@@ -1217,13 +1488,28 @@ class Pipeline:
             log.warning("Couldn't add the link to the channel post: %s", exc)
         return youtube_id
 
+    def _fresh_photo(self, shots: list[Shot], scored: list, pick: int) -> int:
+        """The shot for the cover, avoiding photos used on the last covers: the first choice if its photo is new,
+        else the best-matching other shot whose photo is new and that shows the subject at least half as well."""
+        used = set(variety.recent("thumb_photo"))
+        if shots[pick].clip and shots[pick].clip.key not in used:
+            return pick
+        best = max(scored)[0]
+        for score, _, i in sorted(scored, reverse=True):
+            if i != pick and shots[i].clip and shots[i].clip.key not in used and score >= best / 2:
+                log.info("Thumbnail: that photo was on a recent cover; using shot %d instead", i)
+                return i
+        return pick
+
     def _thumbnail_variants(self, script: VideoScript, shots: list[Shot], workdir: Path, folder: Path, pick: int,
-                            scored: list, font, accent: str, size: tuple[int, int]) -> list[Path]:
-        """Thumbnails B and C for a long video: the other cover texts, each on another strong shot, so the user can
-        run YouTube Studio's "Test & compare" (YouTube shows each to some viewers and keeps the best). A bonus:
-        never fails the video."""
+                            scored: list, font, accent: str, size: tuple[int, int],
+                            layout: str | None = None) -> list[Path]:
+        """Thumbnails B and C for a long video: the other cover texts, each on another strong shot (and, with
+        `layout`, in other layouts than the main cover's), so the user can run YouTube Studio's "Test & compare"
+        (YouTube shows each to some viewers and keeps the best). A bonus: never fails the video."""
         texts = [t for t in script.thumbnail_text_options if t.strip() and t.strip() != script.thumbnail_text][:2]
         others = [i for _, _, i in sorted(scored, reverse=True) if i != pick and shots[i].clip]
+        looks = [name for name in LAYOUTS if name != layout] if layout else ["highlight", "highlight"]
         made = []
         for k, text in enumerate(texts):
             try:
@@ -1231,7 +1517,7 @@ class Pipeline:
                 frame = grab_frame(workdir / "shots" / f"shot_{i:04d}.mp4", shots[i].frames / FPS / 2,
                                    workdir / f"frame_{'bc'[k]}.jpg", *size)
                 made.append(make_thumbnail(frame, text, folder / f"thumbnail_{'bc'[k]}.jpg", font_path=font,
-                                           accent=accent, size=size))
+                                           accent=accent, size=size, layout=looks[k % len(looks)]))
             except Exception as exc:
                 log.warning("Couldn't make thumbnail %s: %s", "BC"[k], exc)
         if made:
@@ -1247,36 +1533,167 @@ class Pipeline:
         pick = max(scored)[2] if scored else 0
         if thumb_pick is not None and 0 <= thumb_pick < len(shots) and shots[thumb_pick].clip:
             pick = thumb_pick  # the AI's choice after looking at the frames
+        # Layout, colour and photo change from cover to cover (channel check, 7 Dec 2026: all 20 covers shared one
+        # layout, and one circuit-board photo was on two of them). thumbnail.vary: false keeps the old fixed look.
+        tcfg = self.cfg["thumbnail"]
+        vary = bool(tcfg.get("vary", True))
+        if vary and scored:
+            pick = self._fresh_photo(shots, scored, pick)
+        layout = variety.pick("thumb_layout", {name: 1.0 for name in LAYOUTS}, avoid=2) if vary else "highlight"
+        accent = (variety.pick("thumb_accent", {c: 1.0 for c in ACCENTS}, avoid=2) if vary
+                  else tcfg.get("accent_color", "#FFD400"))
+        if vary and shots[pick].clip:
+            variety.remember("thumb_photo", shots[pick].clip.key)
+        log.info("Thumbnail: %s layout, accent %s", layout, accent)
         thumb_size = (1280, 720) if fmt == "long" else (1080, 1920)
         shot_file, at = workdir / "shots" / f"shot_{pick:04d}.mp4", shots[pick].frames / FPS / 2
-        font, accent = self._caption_font("thumbnail"), self.cfg["thumbnail"].get("accent_color", "#FFD400")
+        font = self._caption_font("thumbnail")
         clip = shots[pick].clip
         # A photo is sharper as itself than as a frame of its moving shot: use it when it fits the cover's shape.
         photo = clip.path if clip and clip.kind == "image" and clip.path and Path(clip.path).exists() else None
         fits = photo and (clip.width >= clip.height) == (fmt == "long")
         frame = photo if fits else grab_frame(shot_file, at, workdir / "frame.jpg", *thumb_size)
-        thumb = make_thumbnail(frame, script.thumbnail_text, folder / "thumbnail.jpg", font_path=font, accent=accent,
-                               size=thumb_size)
+        sides = self._versus_pictures(script, shots, workdir, thumb_size)
+        thumb = None
+        if sides:  # "X vs Y": a split-screen cover, one side each (thumbnails B and C stay single-picture)
+            try:
+                thumb = make_versus_thumbnail(*sides[1], sides[0], folder / "thumbnail.jpg", font_path=font,
+                                              accent=accent, winner=script.versus_winner, size=thumb_size)
+                log.info("Split-screen thumbnail: %s vs %s%s", *sides[0],
+                         f" (tick on the {script.versus_winner})" if script.versus_winner else "")
+            except Exception as exc:
+                log.warning("Couldn't make the split-screen thumbnail, using a single picture: %s", exc)
+                sides = None
+        if thumb is None:
+            thumb = make_thumbnail(frame, script.thumbnail_text, folder / "thumbnail.jpg", font_path=font,
+                                   accent=accent, size=thumb_size, layout=layout)
         if fmt == "long":
-            self._thumbnail_variants(script, shots, workdir, folder, pick, scored, font, accent, thumb_size)
+            self._thumbnail_variants(script, shots, workdir, folder, pick, scored, font, accent, thumb_size,
+                                     layout if vary else None)
         try:  # a square picture for the channel post, from the same clean shot (no captions on it)
-            post_frame = photo or grab_frame(shot_file, at, workdir / "post_frame.jpg", 1080, 1080)
-            make_thumbnail(post_frame, script.thumbnail_text, folder / "post.jpg", font_path=font, accent=accent,
-                           size=(1080, 1080))
+            if sides:
+                make_versus_thumbnail(*sides[1], sides[0], folder / "post.jpg", font_path=font, accent=accent,
+                                      winner=script.versus_winner, size=(1080, 1080))
+            else:
+                post_frame = photo or grab_frame(shot_file, at, workdir / "post_frame.jpg", 1080, 1080)
+                make_thumbnail(post_frame, script.thumbnail_text, folder / "post.jpg", font_path=font, accent=accent,
+                               size=(1080, 1080), layout=layout)
         except Exception as exc:  # the post is a bonus: never let it fail the video
             log.warning("Couldn't make the channel post picture: %s", exc)
         return thumb
 
+    def _versus_pictures(self, script: VideoScript, shots: list[Shot], workdir: Path,
+                         size: tuple[int, int]) -> tuple[tuple[str, str], tuple[Path, Path]] | None:
+        """For an "X vs Y" title: the names and one picture of each (a different shot for each side), or None
+        when it isn't a comparison, it's turned off, or either side has no shot that shows it."""
+        names = versus_names(script.title)
+        if not names or not self.cfg["thumbnail"].get("versus_split", True):
+            return None
+
+        def shows(name: str, i: int) -> int:
+            """How surely shot i shows `name`: 3 its clip names it exactly, 2 its scene is about it, 1 some words
+            match, 0 not at all. Photos rank a little higher (sharper than a frame of a moving shot)."""
+            s = shots[i]
+            subject = re.sub(r"[^a-z0-9]", "", (script.scenes[s.scene].subject if s.scene < len(script.scenes)
+                                                 else "").lower())
+            need = exact_tokens(name)
+            if shows_exact(name, s.clip):
+                return 3
+            if need and all(t in subject for t in need):
+                return 2
+            return 1 if subject_score(name, s.clip) > 0 else 0
+
+        used: set[int] = set()
+        pictures = []
+        for k, name in enumerate(names):
+            ranked = sorted(((shows(name, i), s.clip.kind == "image", -i, i) for i, s in enumerate(shots)
+                             if s.clip and i not in used), reverse=True)
+            if not ranked or ranked[0][0] == 0:
+                log.info("No shot clearly shows %s: using the normal thumbnail", name)
+                return None
+            i = ranked[0][3]
+            used.add(i)
+            clip = shots[i].clip
+            if clip.kind == "image" and clip.path and Path(clip.path).exists():
+                pictures.append(Path(clip.path))
+                continue
+            pic = grab_frame(workdir / "shots" / f"shot_{i:04d}.mp4", shots[i].frames / FPS / 2,
+                             workdir / f"versus_{k}.jpg", *size)
+            if not pic:
+                return None
+            pictures.append(pic)
+        return names, (pictures[0], pictures[1])
+
     # ------------------------------------------------------------ publishing Shorts at the audience's peak
 
-    def short_publish_at(self, fmt: str = "short") -> str | None:
-        """The next free time from upload.shorts_publish_times (or long_publish_times for long videos), as RFC 3339
-        UTC for YouTube's scheduled publishing. Entries are local times: "HH:MM" (every day) or "tue 11:30" /
-        "sat,sun 10:00" (only on those weekdays). None = upload as a draft, as before."""
+    def reschedule_waiting(self, fmt: str = "short", dry_run: bool = False,
+                           catch_up: bool = False) -> list[tuple[int, str, str]]:
+        """Move videos waiting to go public (private, scheduled in the future) to the earliest free times of the
+        current publish times, oldest first, never later than they were. Used after adding publish times, so a
+        backlog clears sooner. catch_up also uses upload.*_catch_up_times. Returns (library id, old time, new
+        time) for each video moved."""
+        def when(row):
+            try:
+                return dt.datetime.fromisoformat(str(row.get("publish_at")).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+
+        soon = dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=20)
+        waiting = sorted((r for r in history.recent(500) if r.get("format") == fmt and r.get("status") == "uploaded"
+                          and r.get("youtube_id") and when(r) and when(r) > soon), key=when)
+        slots = self._publish_slots(fmt, catch_up)  # oldest first
+        kept: set[dt.datetime] = set()  # times of waiting videos that keep their time
+        i, moved = 0, []
+        for row in waiting:
+            old = when(row).astimezone().replace(second=0, microsecond=0)
+            while i < len(slots) and slots[i] in kept:
+                i += 1
+            if i >= len(slots) or slots[i] >= old:
+                kept.add(old)  # already as early as it can be
+                continue
+            slot, i = slots[i], i + 1
+            new = slot.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if dry_run or uploader.reschedule(row["youtube_id"], new):
+                moved.append((row["id"], row["publish_at"], new))
+                if not dry_run:
+                    history.update(row["id"], publish_at=new)
+        return moved
+
+    def spread_waiting(self, fmt: str = "short", dry_run: bool = False) -> list[tuple[int, str, str]]:
+        """Put the videos waiting to go public one per publish time, oldest first, from the next publish time on:
+        after cutting publish times, so a backlog goes out at the new pace. Unlike reschedule_waiting this can move
+        a video later. Videos going public in the next 20 minutes stay as they are. Returns (library id, old time,
+        new time) for each video moved."""
+        def when(row):
+            try:
+                return dt.datetime.fromisoformat(str(row.get("publish_at")).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+
+        soon = dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=20)
+        waiting = sorted((r for r in history.recent(500) if r.get("format") == fmt and r.get("status") == "uploaded"
+                          and r.get("youtube_id") and when(r) and when(r).tzinfo and when(r) > soon), key=when)
+        moved = []
+        for row, slot in zip(waiting, self._publish_slots(fmt)):
+            if slot == when(row).astimezone().replace(second=0, microsecond=0):
+                continue
+            new = slot.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if dry_run or uploader.reschedule(row["youtube_id"], new):
+                moved.append((row["id"], row["publish_at"], new))
+                if not dry_run:
+                    history.update(row["id"], publish_at=new)
+        return moved
+
+    def _publish_times(self, fmt: str, catch_up: bool = False) -> dict[int, set[tuple[int, int]]]:
+        """The publish times as {weekday (0 = Monday): {(hour, minute), ...}}. With catch_up, the extra times of
+        upload.*_catch_up_times are added (see short_publish_at)."""
         key = "shorts_publish_times" if fmt == "short" else "long_publish_times"
         days_of = {d: i for i, d in enumerate(("mon", "tue", "wed", "thu", "fri", "sat", "sun"))}
         by_day: dict[int, set[tuple[int, int]]] = {i: set() for i in range(7)}
-        for t in self.cfg["upload"].get(key) or []:
+        times = list(self.cfg["upload"].get(key) or [])
+        if catch_up:
+            times += list(self.cfg["upload"].get(self._catch_up_key(fmt)) or [])
+        for t in times:
             m = re.fullmatch(r"\s*(?:([a-z,\s]+?)\s+)?(\d{1,2}):(\d{2})\s*", str(t).lower())
             if not m or int(m.group(2)) > 23 or int(m.group(3)) > 59:
                 continue
@@ -1284,9 +1701,31 @@ class Pipeline:
                 if m.group(1) else list(range(7))
             for d in days:
                 by_day[d].add((int(m.group(2)), int(m.group(3))))
-        if not any(by_day.values()):
-            return None
+        return by_day
+
+    @staticmethod
+    def _catch_up_key(fmt: str) -> str:
+        return "shorts_catch_up_times" if fmt == "short" else "long_catch_up_times"
+
+    def _publish_slots(self, fmt: str, catch_up: bool = False) -> list[dt.datetime]:
+        """Every time from the publish times in the next 30 days, from 20 minutes from now, oldest first (local)."""
+        by_day = self._publish_times(fmt, catch_up)
         now = dt.datetime.now().astimezone()
+        out = []
+        for day in range(30):
+            date = now + dt.timedelta(days=day)
+            for h, m in sorted(by_day[date.weekday()]):
+                when = date.replace(hour=h, minute=m, second=0, microsecond=0)
+                if when >= now + dt.timedelta(minutes=20):
+                    out.append(when)
+        return out
+
+    def short_publish_at(self, fmt: str = "short") -> str | None:
+        """The next free time from upload.shorts_publish_times (or long_publish_times for long videos), as RFC 3339
+        UTC for YouTube's scheduled publishing. Entries are local times: "HH:MM" (every day) or "tue 11:30" /
+        "sat,sun 10:00" (only on those weekdays). None = upload as a draft, as before.
+        A day is full once as many videos go public on it as it has publish times (a video moved to an odd time
+        by hand still counts), so one time a day means one video a day."""
         taken = set()
         for row in history.recent(300):
             if row.get("format") == fmt and row.get("publish_at") and row.get("status") == "uploaded":
@@ -1295,13 +1734,40 @@ class Pipeline:
                               .astimezone().replace(second=0, microsecond=0))
                 except ValueError:
                     pass
-        for day in range(30):
-            date = now + dt.timedelta(days=day)
-            for h, m in sorted(by_day[date.weekday()]):
-                when = date.replace(hour=h, minute=m, second=0, microsecond=0)
-                if when >= now + dt.timedelta(minutes=20) and when not in taken:
-                    return when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return None
+        on_day = Counter(t.date() for t in taken)
+
+        def first_free(catch_up: bool) -> dt.datetime | None:
+            per_day = self._publish_times(fmt, catch_up)
+            for when in self._publish_slots(fmt, catch_up):
+                if when not in taken and on_day[when.date()] < len(per_day[when.weekday()]):
+                    return when
+            return None
+
+        best = first_free(False)
+        # Behind (the next free normal time is more than a day away): the catch-up times count too, so a backlog
+        # goes out faster and the extra times stop by themselves once it has cleared (user, 9 Dec 2026).
+        if self.cfg["upload"].get(self._catch_up_key(fmt)) and (
+                best is None or best - dt.datetime.now().astimezone() > dt.timedelta(days=CATCH_UP_BEHIND_DAYS)):
+            sooner = first_free(True)
+            if sooner and (best is None or sooner < best):
+                best = sooner
+        return best.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if best else None
+
+    @staticmethod
+    def waiting_to_publish(fmt: str = "short") -> int:
+        """How many videos are on YouTube, scheduled to go public later (not counting ones held back for you)."""
+        now = dt.datetime.now(dt.timezone.utc)
+        count = 0
+        for row in history.recent(500):
+            if row.get("format") != fmt or row.get("status") != "uploaded" or not row.get("youtube_id"):
+                continue
+            try:
+                when = dt.datetime.fromisoformat(str(row.get("publish_at")).replace("Z", "+00:00"))
+            except ValueError:
+                continue  # a draft, or "by-you"
+            if when.tzinfo and when > now:
+                count += 1
+        return count
 
     # ------------------------------------------------------------ channel post (YouTube's Posts tab)
 

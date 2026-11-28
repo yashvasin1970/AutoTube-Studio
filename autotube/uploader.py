@@ -139,6 +139,20 @@ def can_manage() -> bool:
     return MANAGE_SCOPE in _granted_scopes()
 
 
+def reschedule(video_id: str, publish_at: str) -> bool:
+    """Move a waiting video's go-public time (it must still be private on YouTube). False if it's already public."""
+    yt = client()
+    items = yt.videos().list(part="status", id=video_id).execute().get("items", [])
+    if not items or items[0]["status"].get("privacyStatus") != "private":
+        return False
+    st = items[0]["status"]
+    body = {k: st[k] for k in ("embeddable", "license", "publicStatsViewable", "selfDeclaredMadeForKids",
+                               "containsSyntheticMedia") if k in st}
+    body.update(privacyStatus="private", publishAt=publish_at)
+    yt.videos().update(part="status", body={"id": video_id, "status": body}).execute()
+    return True
+
+
 def schedule(video_id: str, publish_at: str) -> bool:
     """Make a private video go public at publish_at (RFC 3339 UTC), keeping its other settings. False if it isn't
     a private, unscheduled video any more (the user published or scheduled it themselves)."""
