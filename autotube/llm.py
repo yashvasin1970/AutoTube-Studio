@@ -112,37 +112,32 @@ WRITER_SYSTEM = (
     "and facts that are actually true."
 )
 
-# What breaks out for small faceless channels in this niche (YouTube research, November 2026): Shorts built
-# around ONE surprising question or problem, with question or problem titles. News recaps and "X Explained"
-# titles did worst.
-WINNING_FORMAT = """What gets views in this niche (from research on what breaks out for small faceless channels):
-- Build the whole video around ONE specific, surprising question or problem, not an overview or a news recap.
-  Examples that went viral: "Why is India's Tejas built to be unstable?", "How did Atlantis survive a shredded
-  heat shield?", "The Mars Rover That May Have to Rip Off Its Own Wheels", "Why the Indian Navy Is So Feared".
-- If the topic is news (a test, a deal, a launch), find the surprising question inside it: what makes it hard,
-  dangerous, record-breaking or strange. Use the news facts as the evidence, not as the headline.
-- On this channel, India's missiles, warships and space programme (DRDO, Indian Navy, ISRO, Indian space
-  startups) and universal why/how questions anyone would ask (why crows pass grudges, how CAPTCHAs spot bots,
-  why a message to Voyager takes 48 hours) get the most views. Updates about other countries' space hardware
-  (a NASA probe manoeuvre, a SpaceX catch, a Chinese or US rocket plan) get almost none, so cover one only as a
-  wonder question an ordinary viewer would ask.
-- Curiosity, not exaggeration: the question is real and the answer is true. Never claim more than the facts
-  support ("unstoppable", "impossible to track", "invincible", "can't be stopped" only if literally true)."""
+# The channel's repeatable format: one specific science/space question, one clear answer, evidence, and a payoff.
+WINNING_FORMAT = """Use the same recognizable storytelling format across all three Space + Science pillars:
+- Build each video around ONE specific question a curious viewer would genuinely ask. Avoid broad overviews,
+  generic "X explained" titles and routine news recaps.
+- Open with the most surprising verified detail or the exact question. Name the subject immediately; no greeting,
+  generic "did you know", or vague claims.
+- Turn launches and announcements into questions about the engineering, science, risk, record or consequence.
+  The news itself is context, not the whole story.
+- Keep ISRO and Indian space achievements in the mix, alongside NASA, ESA and other missions when the science
+  or story is genuinely compelling. Do not reject a topic just because it concerns another country's mission.
+- Explain unfamiliar science with plain language and a useful everyday comparison. Define technical terms only
+  when the viewer needs them to understand the answer.
+- Separate established facts from hypotheses, estimates and unanswered questions. Never present speculation as
+  fact, invent numbers, exaggerate danger, or promise certainty scientists do not have.
+- Prefer stories with reliable primary sources and visuals that can genuinely illustrate the narration."""
 
-# Learned on 25 Nov 2026 from the transcripts of breakout Shorts in this niche (vidIQ outliers: "This Missile Is
-# Faster Than a Bullet" 8.9x its channel's usual views, "Why India Launched Its Own Space Atomic Clock" 76x, a Hindi
-# Astra explainer 3.3x), following the "study what already works" method.
-OUTLIER_RULES = """How the breakout Shorts in this niche are written (follow these):
-- Open on the thing itself, as if pointing at it on screen, with one concrete claim: "This missile flies faster
-  than a rifle bullet, just 10 metres above the sea." / "This rocket is rescuing India's satellite navigation."
-  A question works too, but it must name the subject and be concrete.
-- Within the first 10 seconds, say the video's one question out loud (the title's question). If the answer has
-  parts, promise them with rising stakes ("three tricks, and the third is the scariest") and deliver them in order.
-- Size every big number against something everyday: "3 tonnes, about as heavy as two cars", "lower than a
-  three-storey building above the waves", "it tracks over 10,000 trains".
-- Show the catch and how it was solved: the weak spot, the trade-off or the failure, then the clever fix.
-- Once, put the viewer inside it in plain words: "If you were the pilot, would you turn back?" (never "Imagine").
-- End on the payoff, or on one short question a viewer can answer in a comment. Never ask them to subscribe."""
+# Short-form storytelling rules for the channel's question-led science format.
+OUTLIER_RULES = """How every Short should hold attention:
+- Start with a concrete, verified fact or a sharp question that names the subject in the first sentence.
+- By the first few seconds, make the central question unmistakable and create a reason to keep watching.
+- Move quickly from the surprising detail to the explanation. Each scene should add a new fact, visual or twist.
+- Translate scale into relatable comparisons only when the comparison is accurate and useful.
+- Show the mechanism: explain how something works, why it happens, or what makes the engineering difficult.
+- For uncertain science, say what is known, what scientists infer and what is still unknown.
+- Finish with the answer the opening promised. A short comment question is optional; never use fake cliffhangers
+  or tell viewers to wait, watch till the end, subscribe or follow."""
 
 LONG_FROM_HITS = """
 For this long video, prefer the full story behind one of the channel's recent winning Shorts (listed above, if
