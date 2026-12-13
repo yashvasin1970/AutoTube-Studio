@@ -471,6 +471,92 @@ def build_prop(name: str, font, parent) -> None:
     elif name == "explosion":
         poly_obj("burst", star_points(9, 0.5, 0.28), 0.12, M((1.0, 0.45, 0.05), emit=3.0), parent)
         poly_obj("core", star_points(7, 0.3, 0.17), 0.14, M((1.0, 0.9, 0.3), emit=4.0), parent, (0, -0.04, 0))
+    elif name == "black_hole":
+        tilt = (1.25, 0.0, 0.25)
+        mesh_obj("shadow", "sphere", M((0.0, 0.0, 0.0), rough=1.0, spec=0.0), parent, scale=(0.24,) * 3)
+        for k, (col, rad, w) in enumerate((((1.0, 0.35, 0.05), 0.62, 0.11), ((1.0, 0.6, 0.15), 0.46, 0.07),
+                                           ((1.0, 0.85, 0.5), 0.32, 0.04))):
+            mesh_obj("disk", "torus", M(col, emit=1.2 - 0.3 * k, rough=0.4), parent, rot=tilt, scale=(1, 1, 0.25),
+                     major=rad, minor=w)
+        mesh_obj("ring", "torus", M((1.0, 0.55, 0.15), emit=1.5), parent, rot=(math.pi / 2, 0, 0),
+                 major=0.27, minor=0.025)  # the photon ring seen face-on, bent around the shadow
+    elif name == "galaxy":
+        mesh_obj("core", "sphere", M((1.0, 0.9, 0.7), emit=2.0), parent, scale=(0.12, 0.12, 0.12))
+        rng = random.Random(3)
+        star = M((0.7, 0.6, 1.0), emit=1.5)
+        warm = M((1.0, 0.8, 0.5), emit=1.5)
+        holder = empty("galaxy_disc", parent)
+        holder.rotation_euler = (math.radians(65), 0, 0)  # mostly face-on, a little tilted back
+        for arm in range(3):
+            for k in range(22):
+                t = k / 22
+                a_ = arm * 2 * math.pi / 3 + t * 3.0
+                rr = 0.1 + t * 0.5
+                p = (rr * math.cos(a_) + rng.uniform(-0.02, 0.02), rr * math.sin(a_) + rng.uniform(-0.02, 0.02), 0)
+                mesh_obj("gstar", "ico", warm if t < 0.35 else star, holder, p, (0.055 - t * 0.03,) * 3, sub=1)
+        mesh_obj("glow", "sphere", M((0.16, 0.08, 0.38), emit=0.5), holder, (0, 0, -0.05), (0.66, 0.66, 0.01))
+    elif name == "space_station":
+        hull = M((0.85, 0.85, 0.88), metal=0.3, rough=0.4)
+        panel = M((0.12, 0.2, 0.55), metal=0.5, rough=0.25)
+        mesh_obj("truss", "cube", hull, parent, scale=(0.62, 0.03, 0.03))
+        mesh_obj("module", "cylinder", hull, parent, rot=(math.pi / 2, 0, 0), scale=(0.09, 0.09, 0.3))
+        mesh_obj("module2", "cylinder", hull, parent, (0, 0, -0.12), (0.07, 0.07, 0.15), (0, math.pi / 2, 0))
+        for x in (-0.52, -0.36, 0.36, 0.52):
+            for z in (-1, 1):
+                mesh_obj("array", "cube", panel, parent, (x, 0, z * 0.24), (0.06, 0.005, 0.2))
+    elif name == "telescope":
+        gold = M((1.0, 0.7, 0.15), metal=0.35, rough=0.3, emit=0.25)  # full metal mirrors nothing in space: black
+        holder = empty("mirror", parent, (0, 0, 0.1))
+        holder.rotation_euler = (-0.35, 0, 0)
+        for gx, gz in ((0, 0), (-0.21, 0.12), (0.21, 0.12), (-0.21, -0.12), (0.21, -0.12), (0, 0.24), (0, -0.24)):
+            poly_obj("seg", [(gx + 0.115 * math.cos(math.pi / 3 * k), gz + 0.115 * math.sin(math.pi / 3 * k))
+                             for k in range(6)], 0.03, gold, holder)
+        mesh_obj("shield", "cube", M((0.75, 0.5, 0.8), metal=0.6, rough=0.3), parent, (0, 0.1, -0.35),
+                 (0.55, 0.3, 0.015), (0.15, 0, 0))
+        mesh_obj("strut", "cylinder", M((0.3, 0.3, 0.33)), parent, (0, 0, -0.18), (0.02, 0.02, 0.18))
+    elif name == "astronaut":
+        suit = M((0.95, 0.95, 0.96), rough=0.6)
+        mesh_obj("body", "sphere", suit, parent, (0, 0, -0.12), (0.22, 0.17, 0.28))
+        mesh_obj("helmet", "sphere", suit, parent, (0, 0, 0.27), (0.2,) * 3)
+        mesh_obj("visor", "sphere", M((0.9, 0.65, 0.2), metal=1.0, rough=0.1), parent, (0, -0.08, 0.27),
+                 (0.15, 0.13, 0.13))
+        mesh_obj("pack", "cube", suit, parent, (0, 0.17, -0.08), (0.18, 0.07, 0.22))
+        for side in (-1, 1):
+            mesh_obj("arm", "cylinder", suit, parent, (side * 0.27, 0, -0.08), (0.07, 0.07, 0.17), (0, side * 0.5, 0))
+            mesh_obj("leg", "cylinder", suit, parent, (side * 0.1, 0, -0.48), (0.08, 0.08, 0.16))
+        mesh_obj("flag", "cube", M((1.0, 0.55, 0.1)), parent, (0.1, -0.17, 0.0), (0.05, 0.005, 0.03))
+    elif name == "rover":
+        body = M((0.88, 0.88, 0.9), metal=0.4, rough=0.35)
+        wheel = M((0.12, 0.12, 0.13), rough=0.8)
+        mesh_obj("deck", "cube", body, parent, (0, 0, 0.0), (0.42, 0.25, 0.08))
+        mesh_obj("mast", "cylinder", body, parent, (0.25, -0.1, 0.25), (0.02, 0.02, 0.2))
+        mesh_obj("head", "cube", body, parent, (0.25, -0.1, 0.47), (0.07, 0.05, 0.04))
+        mesh_obj("eye", "sphere", M((0.05, 0.05, 0.06), rough=0.1), parent, (0.25, -0.155, 0.47), (0.025,) * 3)
+        for x in (-0.32, 0.0, 0.32):
+            for y in (-0.28, 0.28):
+                mesh_obj("wheel", "cylinder", wheel, parent, (x, y, -0.2), (0.11, 0.11, 0.05), (math.pi / 2, 0, 0))
+    elif name == "comet":
+        mesh_obj("nucleus", "ico", M((0.9, 0.95, 1.0), emit=3.0), parent, (0.3, 0, 0.3), (0.13,) * 3, sub=2)
+        mesh_obj("coma", "sphere", M((0.6, 0.85, 1.0), emit=2.0), parent, (0.3, 0.01, 0.3), (0.2,) * 3)
+        mesh_obj("tail", "cone", M((0.45, 0.75, 1.0), emit=2.5), parent, (-0.1, 0.02, -0.1), (0.16, 0.02, 0.55),
+                 (0, math.radians(-135), 0))
+    elif name == "asteroid":
+        import bmesh
+
+        rng = random.Random(9)
+        ob = mesh_obj("rock", "ico", M((0.45, 0.4, 0.36), rough=0.95), parent, scale=(0.42, 0.34, 0.32), sub=3)
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        for v in bm.verts:  # lumpy, like a real asteroid
+            v.co *= rng.uniform(0.82, 1.12)
+        bm.to_mesh(ob.data)
+        bm.free()
+    elif name == "mars":
+        mesh_obj("mars", "sphere", M((0.78, 0.32, 0.15), rough=0.85), parent, scale=(0.45,) * 3, seg=48, rings=24)
+        dark = M((0.55, 0.2, 0.1), rough=0.9)
+        for p in ((0.15, -0.4, 0.1), (-0.2, -0.38, -0.12), (0.05, -0.42, -0.2)):
+            mesh_obj("maria", "sphere", dark, parent, (p[0], -0.425, p[2]), (0.13, 0.02, 0.06), seg=12, rings=6)
+        mesh_obj("cap", "sphere", M((0.97, 0.96, 0.95), rough=0.5), parent, (0, 0, 0.42), (0.16, 0.16, 0.05))
     else:  # everything else: a glossy coin-like badge with its symbol or word, in its own colour
         col = c or (0.95, 0.75, 0.15)
         mesh_obj("badge", "cylinder", M(col, rough=0.3, metal=0.2), parent, scale=(0.45, 0.45, 0.06),
@@ -804,7 +890,10 @@ def build(spec: dict) -> None:
             s = max(0.001, ease_out_back(j / pop)) * size
             key(holder, "scale", start + j, (s, s, s))
         key(holder, "scale", start + pop, (size,) * 3)
-        spin = 0.35 if name in ("planet", "earth", "moon", "atom", "satellite", "star") else 0.12
+        spin = 0.35 if name in ("planet", "earth", "moon", "mars", "atom", "satellite", "star",
+                                "space_station", "asteroid") else 0.12
+        if name in ("galaxy", "black_hole"):  # discs that face the camera: turning them would show their edge
+            spin = 0.04
         for f in range(1, frames + 1, 6):
             t = f / fps
             key(holder, "location", f, (slots[k][0], -0.4, slots[k][1] + 0.08 * math.sin(t * 2.1 + k)))

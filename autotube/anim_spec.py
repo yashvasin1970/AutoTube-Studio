@@ -9,7 +9,9 @@ MOODS = ["neutral", "happy", "sad", "scared", "angry", "surprised", "sleepy"]
 PROPS = ["rocket", "jet", "missile", "ship", "helicopter", "tank", "satellite", "moon", "planet", "sun", "earth",
          "brain", "heart", "clock", "lightning", "phone", "coins", "radar", "shield", "explosion", "question",
          "warning", "thermometer", "eye", "fire", "snowflake", "bed", "battery", "star", "skull", "submarine", "atom",
-         "dna", "virus", "water", "flag_india", "arrow_up", "arrow_down", "check", "cross"]
+         "dna", "virus", "water", "flag_india", "arrow_up", "arrow_down", "check", "cross",
+         # space subjects (Space + Science channel, Dec 2026)
+         "black_hole", "galaxy", "space_station", "telescope", "astronaut", "rover", "comet", "asteroid", "mars"]
 
 ANIM_RULES = f"""This video is an ANIMATED "WHAT IF" story. On screen, a flat black shadow figure with big white eyes is
 "you", acting out each line in simple illustrated scenes, with icons and big numbers popping in. Write it the way
