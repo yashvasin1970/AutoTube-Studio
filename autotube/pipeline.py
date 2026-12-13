@@ -105,6 +105,22 @@ def put_back(line: str) -> bool:
 # and waits for the Approve button in AutoTube Studio (or: autotube approve <id>).
 APPROVAL_NOTE = ("Not scheduled: waiting for your approval. It's a private draft: watch it, then click Approve in "
                  "AutoTube Studio to give it the next free publish time.")
+# formats.short.concepts_in_3d: a Short that explains a concept (how or why something works, what happens if...) is
+# an animated Short rendered in 3D with Blender, whatever its pillar. News and mission events keep real footage.
+_CONCEPT = re.compile(
+    r"^\s*(how|why|what (is|are|was|were|happens|would|if|makes|causes|does|do)|explained|inside|the (science|physics))\b"
+    r"|\b(explained|how (it|they|does|do|did|can|could|would|is|are)\b|works?\b|science (of|behind)|physics (of|behind)"
+    r"|what happens|why (do|does|did|is|are|can|can't|don't))", re.IGNORECASE)
+_NEWS = re.compile(r"\b(news|breaking|today|this week|announced|announces|update|launch date|launches on|live)\b",
+                   re.IGNORECASE)
+
+
+def is_concept(topic: str | None, angle: str | None = "") -> bool:
+    """Does this topic explain a concept (how/why something works), rather than report news or an event?"""
+    text = f"{topic or ''} {angle or ''}"
+    return bool(_CONCEPT.search(text)) and not _NEWS.search(text)
+
+
 CUT_OFF = "Stopped before it finished (the app or PC was closed, or it got stuck)."
 # Failures that have nothing to do with the topic, besides the busy or offline services of is_temporary_error.
 _NOT_THE_TOPIC = ("daily limit", "Stopped before it finished", "tries again later", "retries later",
@@ -315,17 +331,27 @@ class Pipeline:
                                               -oldest_first.index(i)))
         return pillars[best]
 
-    def short_style(self, opts: JobOptions, fmt: str, pillar: dict, script: VideoScript | None = None) -> str:
+    def concept_3d(self, fmt: str, topic: str | None, angle: str | None = "") -> bool:
+        """formats.short.concepts_in_3d (user, 13 Dec 2026: "when explaining a concept use 3d animation"): a Short
+        that explains a concept is animated and rendered in 3D with Blender."""
+        return (fmt == "short" and bool(self.cfg["formats"]["short"].get("concepts_in_3d", True))
+                and is_concept(topic, angle))
+
+    def short_style(self, opts: JobOptions, fmt: str, pillar: dict, script: VideoScript | None = None,
+                    topic: str | None = None, angle: str | None = "") -> str:
         """How a Short looks: "animated" (a drawn "what if" story) or "footage" (narration over real footage).
         Long videos are always footage. Chosen in Studio or on the command line > a saved script's own style
-        > the pillar's short_style > formats.short.style. 6 Dec 2026: defence and ISRO Shorts are footage again
-        (real jets and rockets got the views), the science questions stay drawn."""
+        > a concept explainer (concepts_in_3d) > the pillar's short_style > formats.short.style. 6 Dec 2026: defence
+        and ISRO Shorts are footage again (real jets and rockets got the views), the science questions stay drawn."""
         if fmt != "short":
             return "footage"
         if opts.style:
             return opts.style.lower()
         if script is not None:
             return "animated" if any(s.setting for s in script.scenes) else "footage"
+        if self.concept_3d(fmt, topic, angle):
+            log.info("Explains a concept: an animated Short in 3D")
+            return "animated"
         return str(pillar.get("short_style") or self.cfg["formats"]["short"].get("style") or "footage").lower()
 
     @staticmethod
@@ -691,7 +717,7 @@ class Pipeline:
                     mk.step("research", "skipped", "Off")
                 mk.step("script")
                 if not earlier:
-                    style = self.short_style(opts, fmt, pillar)
+                    style = self.short_style(opts, fmt, pillar, topic=topic, angle=angle)
                     animated = style == "animated"
                     qcfg = scriptcheck.settings(self.cfg)
                     n = max(1, int(qcfg["drafts_short" if fmt == "short" else "drafts_long"]))
@@ -789,7 +815,8 @@ class Pipeline:
 
                 spans = narration.scene_spans
                 specs = [s.model_dump() for s in script.scenes]
-                engine = blender_engine.choose_engine(self.cfg, pillar, opts.engine)
+                engine = blender_engine.choose_engine(  # a concept explainer is rendered in 3D
+                    self.cfg, pillar, opts.engine or ("blender" if self.concept_3d(fmt, topic, angle) else None))
                 engine_note = ""
                 self._blender_still = None  # how this video's cover is rendered in 3D, if it is
                 if engine == "blender":

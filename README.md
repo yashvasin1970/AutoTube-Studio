@@ -249,6 +249,8 @@ Animated Shorts can be drawn two ways. Both use the same script, so you can swit
 2. Try one video: `autotube make -f short --style animated --engine blender --no-upload`.
 3. If you like it, set `formats.short.animation_engine: blender` in `config.yaml` (or `animation_engine: blender` on a single pillar).
 
+**Concepts are explained in 3D.** A Short whose topic explains a concept (how or why something works, what happens if…) is made as an animated Short and rendered in 3D with Blender, whatever its pillar (`formats.short.concepts_in_3d`). News and mission events keep real footage, and a style or engine you pick yourself always wins. Without Blender installed these Shorts are drawn in 2D instead.
+
 The `blender:` settings in `config.yaml` control speed and quality. `speed: draft` gives a quick, flat-looking preview; `balanced` (the default) and `best` use EEVEE, which is quick on a graphics card. `render_engine: cycles` works on any PC but is slower (it uses the graphics card when there is one). `on_twos: true` renders every other frame for half the time, and `scale: 0.5` renders at half size, about 4× faster. A scene that was rendered before with the same settings (for example when a stopped video is tried again) is reused from a cache instead of rendered again. If Blender is missing or a scene fails, that scene is drawn in 2D instead, so a video is never lost. The making-of shows how many scenes were 3D and how many were 2D.
 
 ## Customize (`config.yaml`)
