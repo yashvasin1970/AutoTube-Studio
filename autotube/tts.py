@@ -34,6 +34,7 @@ class Narration:
     duration: float
     scene_spans: list[tuple[float, float]]  # visual span per scene; contiguous, covers 0..duration
     scene_words: list[list[Word]]           # word timings per scene, absolute seconds
+    voice_used: str = ""                    # the voice that recorded it ("sapi" = the offline Windows voice)
 
 
 # ---------------------------------------------------------------- recorded-line cache
@@ -144,17 +145,19 @@ async def _edge_synth(text: str, voice: str, rate: str, pitch: str, mp3_path: Pa
     raise error
 
 
-def _sapi_synth(text: str, wav_path: Path, rate_pct: int) -> None:
+def _sapi_synth(text: str, wav_path: Path, rate_pct: int, voice_name: str = "") -> None:
     """Offline fallback using the built-in Windows speech engine."""
     if os.name != "nt":
         raise RuntimeError("The SAPI voice is only available on Windows.")
     rate = max(-10, min(10, round(rate_pct / 10)))
     target = str(wav_path).replace("'", "''")
+    pick = voice_name.replace("'", "''")
     script = (
         "[Console]::InputEncoding = [Text.Encoding]::UTF8;"
         "Add-Type -AssemblyName System.Speech;"
         "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;"
-        f"$s.Rate = {rate};"
+        + (f"try {{ $s.SelectVoice('{pick}') }} catch {{}};" if pick else "")
+        + f"$s.Rate = {rate};"
         f"$s.SetOutputToWaveFile('{target}');"
         "$s.Speak([Console]::In.ReadToEnd());"
         "$s.Dispose()"
@@ -196,10 +199,76 @@ def _rate_pct(rate: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+# ---------------------------------------------------------------- delivery
+# Every line used to be read at one speed with the same 0.14 s between lines, which sounds like a machine reading
+# a list. A narrator speeds through set-up, slows for a short punchy line, stops for a beat after a question and
+# before the reveal, and lands the last line slower. voice.expressive: false brings back the even reading.
+
+# A line starting like this turns the story ("But...", "Here's the trick...") - a beat of silence before it.
+TURN = re.compile(r"^\s*(but|yet|however|instead|here'?s|here is|the (answer|secret|trick|catch|reason|twist)|"
+                  r"it turns out|turns out|that'?s (why|how)|that is (why|how)|so here|the real|now here)\b", re.I)
+
+
+def delivery(texts: list[str], rate: str, pitch: str, fmt: str, expressive: bool = True, turn: int = -1
+             ) -> tuple[list[tuple[str, str]], list[float]]:
+    """(rate, pitch) for each line and the pause before each line (the first is 0). turn: the line where the story
+    turns, as the script writer marked it; without one, the first line from the third on that starts like a turn."""
+    short = fmt == "short"
+    gap = 0.14 if short else 0.4
+    base_rate, base_pitch = _rate_pct(rate), _rate_pct(pitch)
+    n = len(texts)
+    if not expressive or n == 0:
+        return [(rate, pitch)] * n, [0.0] + [gap] * (n - 1)
+    if not (isinstance(turn, int) and 2 <= turn < n):
+        turn = next((i for i in range(2, n) if TURN.match(texts[i])), -1)
+    styles, gaps = [], [0.0]
+    for i, text in enumerate(texts):
+        words = len(text.split())
+        r, p = base_rate, base_pitch
+        if i == 0:
+            p += 3                       # the hook: a little brighter
+        elif i == n - 1 and n > 2:
+            r -= 8                       # the payoff: slower, so it lands
+            p -= 2
+        elif i == turn:
+            r -= 4                       # the reveal: a touch slower
+        elif words <= 7:
+            r -= 5                       # a short punchy line: give each word its weight
+        elif words >= 16:
+            r += 3                       # a long set-up line moves along
+        styles.append((f"{r:+d}%", f"{p:+d}Hz"))
+        if i == 0:
+            continue
+        before = gap
+        if texts[i - 1].rstrip().endswith("?"):
+            before = gap + (0.22 if short else 0.3)   # let the question hang for a moment
+        if i == turn:
+            before = max(before, gap + (0.3 if short else 0.45))  # a breath before the reveal
+        if i == n - 1 and n > 2:
+            before = max(before, gap + (0.16 if short else 0.3))
+        gaps.append(round(before, 2))
+    return styles, gaps
+
+
 # ---------------------------------------------------------------- public API
 
 
-def synthesize(texts: list[str], workdir: Path, cfg: dict, fmt: str) -> Narration:
+def pronounce(text: str, cfg: dict) -> str:
+    """The narration as the voice should say it: voice.pronunciations rewrites names it gets wrong ("BrahMos" ->
+    "Brah-Moss"). Whole words only, any case; captions keep the real spelling."""
+    fixes = (cfg.get("voice") or {}).get("pronunciations") or {}
+    for word, say in sorted(fixes.items(), key=lambda kv: -len(str(kv[0]))):  # longest first: "Su-30MKI" before "Su"
+        word, say = str(word).strip(), str(say).strip()
+        if word and say:
+            # not inside a longer word; a hyphen after is fine ("BrahMos-ER" -> "Brah-Moss-ER")
+            text = re.sub(rf"(?<![\w-]){re.escape(word)}(?!\w)", lambda _m, s=say: s, text, flags=re.IGNORECASE)
+    return text
+
+
+def synthesize(texts: list[str], workdir: Path, cfg: dict, fmt: str, turn: int = -1) -> Narration:
+    """Record every line. Edge (Microsoft's free neural voices) first; if it fails, the whole video is recorded
+    again with a backup Edge voice (never two voices in one video); if Edge itself is down, the offline Windows
+    voice (voice.fallback_to_sapi), so the slot isn't lost."""
     voice_cfg = cfg["voice"]
     provider = (voice_cfg.get("provider") or "edge").lower()
     rate = voice_cfg.get("rate_short" if fmt == "short" else "rate_long") or "+0%"
@@ -207,62 +276,83 @@ def synthesize(texts: list[str], workdir: Path, cfg: dict, fmt: str) -> Narratio
     voice = voice_cfg.get("name") or "en-US-AndrewMultilingualNeural"
     audio_dir = workdir / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
+    spoken = [pronounce(t, cfg) for t in texts]
+    if spoken != list(texts):
+        log.info("Pronunciation fixes applied to %d lines", sum(a != b for a, b in zip(spoken, texts)))
+    styles, gaps = delivery(spoken, rate, pitch, fmt, voice_cfg.get("expressive", True), turn)
 
     scene_words: list[list[Word]] = []
     wavs: list[Path] = []
+    used = ""
     if provider == "edge":
-        kept = sum(1 for t in texts if _cache_files(t, voice, rate, pitch)[1].exists())
-        log.info("Voiceover: %d scenes with %s (%s)%s", len(texts), voice, rate,
-                 f"; {kept} already recorded in an earlier try" if kept else "")
+        voices = [voice] + [v for v in (voice_cfg.get("backup_names") or []) if v and v != voice][:1]
+        last_exc: Exception | None = None
+        for v in voices:
+            kept = sum(1 for t, (r, p) in zip(spoken, styles) if _cache_files(t, v, r, p)[1].exists())
+            log.info("Voiceover: %d scenes with %s (%s)%s", len(spoken), v, rate,
+                     f"; {kept} already recorded in an earlier try" if kept else "")
 
-        async def _all():
-            job = _EdgeRun()
-            results = await asyncio.gather(*[
-                _edge_synth(t, voice, rate, pitch, audio_dir / f"scene_{i:03d}.mp3", job)
-                for i, t in enumerate(texts)
-            ], return_exceptions=True)
-            return job, results
+            async def _all(v=v):
+                job = _EdgeRun()
+                results = await asyncio.gather(*[
+                    _edge_synth(t, v, r, p, audio_dir / f"scene_{i:03d}.mp3", job)
+                    for i, (t, (r, p)) in enumerate(zip(spoken, styles))
+                ], return_exceptions=True)
+                return job, results
 
-        try:
-            job, results = asyncio.run(_all())
-            failed = [r for r in results if isinstance(r, BaseException)]
-            if failed:  # every line got its tries, so the ones that worked are kept for the next attempt
-                done = len(texts) - len(failed)
-                raise TemporaryError(f"{job.failed or failed[0]} ({done} of {len(texts)} lines are recorded "
-                                     "and kept for the next try)")
-        except Exception as exc:
-            if not voice_cfg.get("fallback_to_sapi", False):
-                raise TemporaryError(
-                    f"{exc}. The free Edge voice service or the internet had a problem; the autopilot tries "
-                    "again later. If it keeps happening, set voice.provider: sapi (offline Windows voice) "
-                    "in config.yaml."
-                ) from exc
-            log.warning("Edge voice failed (%s); falling back to the offline Windows voice.", exc)
-            provider = "sapi"
-        else:
+            try:
+                job, results = asyncio.run(_all())
+                failed = [r for r in results if isinstance(r, BaseException)]
+                if failed:  # every line got its tries, so the ones that worked are kept for the next attempt
+                    done = len(spoken) - len(failed)
+                    raise TemporaryError(f"{job.failed or failed[0]} ({done} of {len(spoken)} lines are recorded "
+                                         "and kept for the next try)")
+            except Exception as exc:
+                last_exc = exc
+                if v != voices[-1]:
+                    log.warning("Edge voice %s failed (%s); recording the whole video with the backup voice %s.",
+                                v, exc, voices[-1])
+                continue
             for i, words in enumerate(results):
                 wav = audio_dir / f"scene_{i:03d}.wav"
                 _to_wav(audio_dir / f"scene_{i:03d}.mp3", wav)
                 wavs.append(wav)
-                scene_words.append(words or _estimate_words(texts[i], wav_duration(wav)))
+                scene_words.append(words or _estimate_words(spoken[i], wav_duration(wav)))
+            used = v
+            break
+        if not used:
+            if not voice_cfg.get("fallback_to_sapi", False):
+                raise TemporaryError(
+                    f"{last_exc}. The free Edge voice service or the internet had a problem; the autopilot tries "
+                    "again later. If it keeps happening, set voice.provider: sapi (offline Windows voice) "
+                    "in config.yaml."
+                ) from last_exc
+            log.warning("Edge voices failed (%s); recording with the offline Windows voice instead.", last_exc)
+            provider = "sapi"
     if provider == "sapi":
-        log.info("Voiceover: %d scenes with the offline Windows voice", len(texts))
+        sapi_name = voice_cfg.get("sapi_name") or ""
+        log.info("Voiceover: %d scenes with the offline Windows voice%s", len(spoken),
+                 f" ({sapi_name})" if sapi_name else "")
         wavs, scene_words = [], []
-        for i, text in enumerate(texts):
+        for i, text in enumerate(spoken):
             raw = audio_dir / f"scene_{i:03d}_sapi.wav"
-            _sapi_synth(text, raw, _rate_pct(rate))
+            _sapi_synth(text, raw, _rate_pct(styles[i][0]), sapi_name)
             wav = audio_dir / f"scene_{i:03d}.wav"
             _to_wav(raw, wav)
             wavs.append(wav)
             scene_words.append(_estimate_words(text, wav_duration(wav)))
+        used = "sapi"
     elif provider != "edge":
         raise ValueError(f"Unknown voice provider: {provider}")
 
-    return _assemble(wavs, scene_words, workdir / "narration.wav", fmt)
+    narration = _assemble(wavs, scene_words, workdir / "narration.wav", fmt, gaps)
+    narration.voice_used = used
+    return narration
 
 
-def _assemble(wavs: list[Path], scene_words: list[list[Word]], out: Path, fmt: str) -> Narration:
-    """Trim each scene's silence, join with short pauses, and shift word times to absolute."""
+def _assemble(wavs: list[Path], scene_words: list[list[Word]], out: Path, fmt: str,
+              gaps: list[float] | None = None) -> Narration:
+    """Trim each scene's silence, join with pauses (gaps[i] before line i), and shift word times to absolute."""
     gap = 0.14 if fmt == "short" else 0.4
     lead_in = 0.08
     tail = 0.5 if fmt == "short" else 1.8
@@ -287,7 +377,7 @@ def _assemble(wavs: list[Path], scene_words: list[list[Word]], out: Path, fmt: s
             cut_start, cut_end = 0.0, dur
         a, b = int(cut_start * SAMPLE_RATE), int(cut_end * SAMPLE_RATE)
         if i > 0:
-            frames_out += silence(gap)
+            frames_out += silence(gaps[i] if gaps and i < len(gaps) else gap)
         start = len(frames_out) / 2 / SAMPLE_RATE
         starts.append(start)
         frames_out += data[a * 2:b * 2]

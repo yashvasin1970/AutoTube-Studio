@@ -20,3 +20,6 @@ __pycache__/
 *.pyc
 .venv/
 *.log
+
+# local test renders and previews (not part of the app)
+demo_out/

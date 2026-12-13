@@ -75,6 +75,21 @@ def recent(limit: int = 60) -> list[dict]:
         return [dict(r) for r in rows]
 
 
+def past_subjects(limit: int = 150) -> list[str]:
+    """The topic AND the title of each video made, newest first: a repeated subject can show in either (a title is
+    a catchy rewrite, so "Why octopuses have three hearts" may be titled "Three Hearts")."""
+    with _db() as con:
+        rows = con.execute(
+            "SELECT topic, title FROM videos WHERE status IN ('rendered', 'uploaded') "
+            "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    out: list[str] = []
+    for r in rows:
+        for text in (r["topic"], r["title"]):
+            if text and text not in out:
+                out.append(text)
+    return out
+
+
 def recent_topics(limit: int = 80) -> list[str]:
     with _db() as con:
         rows = con.execute(

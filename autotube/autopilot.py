@@ -21,7 +21,7 @@ from typing import Callable
 
 from . import computers, pause, updates
 from .config import load_config
-from .utils import ROOT, data_home, is_temporary_error, log, run
+from .utils import ROOT, data_home, is_temporary_error, log, run, system_awake
 
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 GRACE_HOURS = 2.0  # even with catch_up_hours: 0, a slot the PC slept through runs if it wakes within this
@@ -58,6 +58,33 @@ def slot_key(when: dt.datetime, item: dict) -> str:
     return f"{when:%Y-%m-%d %H:%M} {item.get('format', 'short')}"
 
 
+def item_key(item: dict) -> str:
+    """One schedule entry: its time, format and days, e.g. "09:00 short" or "12:00 long mon,wed,fri"."""
+    hh, mm, days = _parse(item)
+    named = "" if days == set(DAYS) else " " + ",".join(d for d in DAYS if d in days)
+    return f"{hh:02d}:{mm:02d} {item.get('format', 'short')}{named}"
+
+
+def note_schedule(state: dict, schedule: list[dict], now: dt.datetime) -> None:
+    """Remember when each schedule entry was first seen, so an entry added today doesn't make up the slots it
+    would have had before it existed (user, 9 Dec 2026: an 18:00 Short added at 19:00 isn't a "missed" 18:00
+    Short). The entries there when this was first kept count as always there, so a slot missed before the
+    update is still made up. An entry taken out is forgotten; put back later, it counts from then."""
+    first = "since" not in state
+    since = state.setdefault("since", {})
+    keys = {item_key(item) for item in schedule}
+    for key in [k for k in since if k not in keys]:
+        del since[key]
+    for key in keys:
+        since.setdefault(key, "" if first else now.isoformat(timespec="seconds"))
+
+
+def _added_after(state: dict, when: dt.datetime, item: dict) -> bool:
+    """Is this slot from before its schedule entry was added (see note_schedule)?"""
+    start = _time((state.get("since") or {}).get(item_key(item)))
+    return bool(start and when < start)
+
+
 def _window(catch_up_hours: float) -> dt.timedelta:
     return dt.timedelta(hours=max(float(catch_up_hours or 0), GRACE_HOURS))
 
@@ -67,6 +94,14 @@ def _time(value) -> dt.datetime | None:
         return dt.datetime.fromisoformat(value) if value else None
     except (TypeError, ValueError):
         return None
+
+
+def _config_stamp() -> float:
+    """When config.yaml last changed (0 if it can't be read), so a waiting autopilot sees a new schedule at once."""
+    try:
+        return (ROOT / "config.yaml").stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def load_state() -> dict | None:
@@ -137,6 +172,8 @@ def plan(schedule: list[dict], state: dict, now: dt.datetime, catch_up_hours: fl
     was cut off in the middle of making it (up to MAX_INTERRUPTIONS times)."""
     retries = []
     for when, item in slots_between(schedule, now - _window(catch_up_hours), now):
+        if _added_after(state, when, item):
+            continue  # the entry wasn't in the schedule yet at that time
         rec = state["slots"].get(slot_key(when, item))
         if rec is None:
             return (when, item), now, item, False
@@ -173,6 +210,32 @@ def upcoming(schedule: list[dict], state: dict | None, now: dt.datetime, catch_u
              for when, item in slots_between(schedule, now, now + dt.timedelta(days=days))]
     runs.sort(key=lambda run: run[0])
     return runs
+
+
+def coming_up(cfg: dict, now: dt.datetime | None = None) -> tuple[list[dict], str | None, list]:
+    """Coming up: the topics queued in topics.txt in the order they get used, each with the time of the autopilot
+    video it goes to (this computer's slots, assuming every video works); also the date of the latest topic
+    research and the planned runs (see upcoming)."""
+    from .pipeline import read_queue
+
+    now = now or dt.datetime.now()
+    queued, last_research = read_queue()
+    try:  # this computer's slots (with two computers, the other one's topics wait for it)
+        runs = upcoming(computers.my_schedule(cfg), load_state(), now,
+                        float(cfg["autopilot"].get("catch_up_hours", 24) or 0))
+    except Exception as exc:  # e.g. a typo in the schedule; still show the list
+        log.debug("Could not plan the coming videos: %s", exc)
+        runs = []
+    free = list(range(len(queued)))  # topics not yet given a video, top first
+    for when, fmt, retry in runs:
+        if not free:
+            break
+        for n, i in enumerate(free):
+            if queued[i]["format"] in (None, fmt):  # the same rule the autopilot uses to take a topic
+                queued[i].update(when=when.isoformat(timespec="minutes"), slot=fmt, retry=retry)
+                del free[n]
+                break
+    return queued, last_research, runs
 
 
 def _prune(state: dict, now: dt.datetime, catch_up_hours: float) -> None:
@@ -241,8 +304,21 @@ def _default_execute(item: dict) -> bool | str:
     try:
         pipe = Pipeline(load_config())
         pipe.maintenance()  # catch up on failed uploads, delete old local copies
+        fmt = item.get("format", "short")
+        limit = int(pipe.cfg["autopilot"].get("max_waiting_shorts") or 0)
+        waiting = pipe.waiting_to_publish(fmt) if fmt == "short" and limit > 0 else 0
+        if waiting >= limit > 0:
+            log.info("Autopilot: no new Short this time: %d are already waiting to go public "
+                     "(autopilot.max_waiting_shorts is %d)", waiting, limit)
+            return True
         pipe.run(JobOptions(fmt=item.get("format", "short"), topic=item.get("topic"),
                             pillar=item.get("pillar"), origin="autopilot"))
+        if (pipe.cfg.get("posts") or {}).get("daily", True):
+            try:  # today's two channel posts, ready in AutoTube Studio
+                from . import posts
+                posts.ensure_today(pipe.cfg)
+            except Exception as exc:
+                log.warning("Today's channel posts: %s", exc)
         return True
     except Exception as exc:
         log.error("Autopilot job failed: %s", exc)
@@ -342,6 +418,11 @@ def run_forever(stop: threading.Event | None = None, execute: Callable[[dict], b
     idle_noted = False
     notes_stop = threading.Event()  # this computer's note for the other computer(s), every few minutes
     computers.keep_writing_notes(notes_stop, load_config)
+    try:  # the phone app: live status out, its commands in (see phonesync.py; nothing until the app is built)
+        from . import phonesync
+        phonesync.start(notes_stop, load_config)
+    except Exception as exc:
+        log.warning("Couldn't start the phone app's sync: %s", exc)
     try:
         while not stop.is_set():
             cfg = load_config()
@@ -352,6 +433,7 @@ def run_forever(stop: threading.Event | None = None, execute: Callable[[dict], b
             if not schedule:
                 if not idle_noted:
                     log.info("Autopilot: the other computer makes all the scheduled videos; checking every 10 minutes")
+                    system_awake(False)
                     idle_noted = True
                 if status is not None:
                     status.update(next_run=None, next_format=None)
@@ -365,6 +447,7 @@ def run_forever(stop: threading.Event | None = None, execute: Callable[[dict], b
             if state is None:  # first run with catch-up: learn which recent slots already have a video
                 state = {"slots": seed_from_history(slots_between(schedule, now - _window(catch_up), now))}
             _prune(state, now, catch_up)
+            note_schedule(state, schedule, now)
             due, wake, item, is_retry = plan(schedule, state, now, catch_up)
             fmt = item.get("format", "short")
             if due is None:
@@ -374,14 +457,21 @@ def run_forever(stop: threading.Event | None = None, execute: Callable[[dict], b
                 log.info("Autopilot: next %s video at %s%s", fmt, wake.strftime("%a %d %b %H:%M"),
                          " (retry)" if is_retry else "")
                 tick = 30.0 if watcher is None else min(30.0, UPDATE_CHECK_SECONDS)
+                keep_up = bool(ap.get("stay_awake", True))
+                config_seen = _config_stamp()
                 while not stop.is_set() and dt.datetime.now() < wake:
+                    # A few minutes before a video (e.g. Windows just woke the PC for it): don't fall back asleep.
+                    system_awake(keep_up and (wake - dt.datetime.now()).total_seconds() <= WAKE_LEAD_SECONDS)
                     stop.wait(timeout=min(tick, max(1.0, (wake - dt.datetime.now()).total_seconds())))
                     if update_ready(cfg):
                         return RESTART
+                    if _config_stamp() != config_seen:  # config.yaml was edited: plan again with the new schedule
+                        break
                 continue
             when = due[0]
             key = slot_key(when, item)
             rec = state["slots"].get(key) or {"attempts": 0}
+            system_awake(bool(ap.get("stay_awake", True)) and not pause.is_paused())  # up until the video is made
             if pause.is_paused():  # the Pause button in AutoTube Studio: no new video until Resume
                 log.info("Autopilot: paused; the %s video for %s starts when you press Resume",
                          fmt, when.strftime("%a %d %b %H:%M"))
@@ -469,6 +559,76 @@ def ensure_running(spawn: Callable[[list[str]], None] | None = None) -> bool:
     (spawn or _spawn_detached)(background_command())
     log.info("Autopilot: none was running, so it was started in the background (it's always on).")
     return True
+
+
+# ---------------------------------------------------------------- wake from sleep
+# The PC can't make videos while it's off, but it can while it sleeps: a Windows scheduled task wakes it a couple
+# of minutes before each video's time (only when plugged in: Windows' wake timers are off on battery), starts the
+# autopilot if it isn't running, and the autopilot keeps the PC up until the video is made. Then Windows lets it
+# sleep again. Shutting down or signing out still stops everything.
+
+WAKE_TASK = "AutoTube Wake-up"
+WAKE_MINUTES_BEFORE = 2
+WAKE_LEAD_SECONDS = 180  # the autopilot keeps the PC awake from this long before a video's time
+_DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def wake_times(schedule: list[dict]) -> list[tuple[str, list[str]]]:
+    """(HH:MM, days) for each scheduled video, WAKE_MINUTES_BEFORE minutes early (days move back one if that
+    crosses midnight). Every slot is included, also ones another computer makes now, in case it's away."""
+    out: dict[str, set[str]] = {}
+    for item in schedule:
+        hh, mm, days = _parse(item)
+        early = dt.datetime(2000, 1, 3, hh, mm) - dt.timedelta(minutes=WAKE_MINUTES_BEFORE)  # 3 Jan 2000: a Monday
+        shift = 0 if early.day == 3 else -1
+        names = {_DAY_NAMES[(DAYS.index(d) + shift) % 7] for d in days}
+        out.setdefault(early.strftime("%H:%M"), set()).update(names)
+    return sorted((t, sorted(d, key=_DAY_NAMES.index)) for t, d in out.items())
+
+
+def _ps(text: str | Path) -> str:
+    return "'" + str(text).replace("'", "''") + "'"
+
+
+def wake_script(schedule: list[dict]) -> str:
+    """The PowerShell that registers the wake-up task (for the current user; no admin rights needed)."""
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    target = pythonw if pythonw.exists() else Path(sys.executable)
+    triggers = []
+    for hhmm, days in wake_times(schedule):
+        if len(days) == 7:
+            triggers.append(f"(New-ScheduledTaskTrigger -Daily -At {_ps(hhmm)})")
+        else:
+            triggers.append(f"(New-ScheduledTaskTrigger -Weekly -DaysOfWeek {','.join(days)} -At {_ps(hhmm)})")
+    return (
+        "$ErrorActionPreference = 'Stop'; "
+        f"$action = New-ScheduledTaskAction -Execute {_ps(target)} "
+        f"-Argument {_ps(chr(34) + str(ROOT / 'main.py') + chr(34) + ' ensure-autopilot')} -WorkingDirectory {_ps(ROOT)}; "
+        f"$triggers = @({', '.join(triggers)}); "
+        "$settings = New-ScheduledTaskSettingsSet -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+        "-StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew; "
+        "$principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) "
+        "-LogonType Interactive -RunLevel Limited; "
+        f"Register-ScheduledTask -TaskName {_ps(WAKE_TASK)} -Description "
+        f"{_ps('Wakes the PC from sleep a few minutes before each AutoTube video and makes sure the autopilot runs.')} "
+        "-Action $action -Trigger $triggers -Settings $settings -Principal $principal -Force | Out-Null"
+    )
+
+
+def install_wake() -> list[tuple[str, list[str]]]:
+    """Create (or update to the current schedule) the wake-up task. Returns the wake times."""
+    if os.name != "nt":
+        raise RuntimeError("Waking from sleep is set up with Windows Task Scheduler; this isn't Windows.")
+    schedule = load_config()["autopilot"]["schedule"]
+    run(["powershell", "-NoProfile", "-NonInteractive", "-Command", wake_script(schedule)])
+    return wake_times(schedule)
+
+
+def uninstall_wake() -> bool:
+    out = run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+               f"if (Get-ScheduledTask -TaskName {_ps(WAKE_TASK)} -ErrorAction SilentlyContinue) "
+               f"{{ Unregister-ScheduledTask -TaskName {_ps(WAKE_TASK)} -Confirm:$false; 'removed' }}"])
+    return "removed" in (out.stdout or "")
 
 
 # ---------------------------------------------------------------- Windows startup

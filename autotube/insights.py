@@ -122,6 +122,33 @@ def fetch_retention(video_ids: list[str]) -> dict[str, dict]:
     return out
 
 
+def fetch_subscribers(days: int = 90) -> dict[str, dict]:
+    """Subscribers each video brought in (and lost) over the last `days` days, with its views: {video id:
+    {"gained", "lost", "views"}}. Read-only YouTube Analytics; empty without the analytics permission."""
+    from . import uploader
+
+    if not uploader.has_analytics():
+        return {}
+    end = dt.date.today()
+    query = dict(ids="channel==MINE", startDate=(end - dt.timedelta(days=days)).isoformat(), endDate=end.isoformat(),
+                 metrics="subscribersGained,subscribersLost,views", dimensions="video", sort="-subscribersGained",
+                 maxResults=200)
+    try:
+        resp = uploader.analytics_client().reports().query(**query).execute()
+    except Exception:  # YouTube Analytics sometimes answers 500 once; the same request then works
+        import time
+
+        time.sleep(2)
+        resp = uploader.analytics_client().reports().query(**query).execute()
+    cols = [h["name"] for h in resp.get("columnHeaders", [])]
+    out = {}
+    for row in resp.get("rows", []) or []:
+        rec = dict(zip(cols, row))
+        out[rec["video"]] = {"gained": int(rec.get("subscribersGained") or 0),
+                             "lost": int(rec.get("subscribersLost") or 0), "views": int(rec.get("views") or 0)}
+    return out
+
+
 def _attach_retention(videos: list[dict]) -> int:
     """Add viewed_pct / stayed_pct to the Shorts that have analytics. Returns how many got numbers."""
     try:
@@ -325,6 +352,92 @@ def refresh_if_stale(cfg: dict) -> dict | None:
         except Exception as exc:
             log.warning("Couldn't refresh the channel profile (%s); using the saved one.", exc)
     return data
+
+
+# ---------------------------------------------------------------- openings: what keeps viewers past the first second
+
+OPENINGS_FILE = data_home() / "openings.json"
+OPENING_AFTER_DAYS = 2   # YouTube Analytics lags ~2 days, and a Short's first days decide its reach
+OPENING_MIN_VIEWS = 30   # fewer views say little about an opening
+
+
+def load_openings() -> dict:
+    try:
+        return json.loads(OPENINGS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"shorts": {}}
+
+
+def learn_openings(limit: int = 300) -> int:
+    """Two days after each of AutoTube's Shorts goes public, record its opening (hook text, first line, first shot)
+    with how many viewers stayed past it (didn't swipe away) and how much they watched. The script writer then
+    sees which openings held viewers and which lost them. Read-only YouTube calls; returns how many were added."""
+    from pathlib import Path
+
+    from . import history, uploader
+
+    if not uploader.has_analytics():
+        return 0
+    data = load_openings()
+    now = dt.datetime.now(dt.timezone.utc)
+    todo = []
+    for row in history.recent(limit):
+        if row.get("format") != "short" or row.get("status") != "uploaded" or not row.get("youtube_id") \
+                or row["youtube_id"] in data["shorts"] or not row.get("folder"):
+            continue
+        try:
+            public = dt.datetime.fromisoformat(str(row.get("publish_at")).replace("Z", "+00:00"))
+        except ValueError:  # published by hand ("by-you"): use when it was made
+            public = dt.datetime.fromisoformat(row["created_at"]).astimezone()
+        age = (now - public).days
+        if OPENING_AFTER_DAYS <= age <= 45:
+            todo.append((row, age))
+    if not todo:
+        return 0
+    ret = fetch_retention([r["youtube_id"] for r, _ in todo])
+    added = 0
+    for row, age in todo:
+        r = ret.get(row["youtube_id"]) or {}
+        views = int(float(r.get("views") or 0))
+        if views < OPENING_MIN_VIEWS and age < 10:
+            continue  # still collecting views: measure again later
+        try:
+            saved = json.loads((Path(row["folder"]) / "script.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        script = saved.get("script", saved)
+        first = (script.get("scenes") or [{}])[0]
+        data["shorts"][row["youtube_id"]] = {
+            "title": row.get("title"), "hook_text": script.get("hook_text", ""),
+            "first_line": first.get("narration", ""),
+            "first_shot": ", ".join(first.get("visual_queries") or []) or first.get("setting", ""),
+            "views": views, "viewed_pct": round(float(r.get("averageViewPercentage") or 0)),
+            "stayed_pct": round(100 * float(r["engagedViews"]) / max(1.0, float(r["views"])))
+            if r.get("engagedViews") is not None and r.get("views") else None,
+            "days": age, "measured": now.date().isoformat()}
+        added += 1
+    if added:
+        OPENINGS_FILE.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+        log.info("Learned from %d more Short opening(s) (how many viewers stayed past the first second).", added)
+    return added
+
+
+def openings_block(count: int = 4) -> str:
+    """The openings that kept the most and the fewest viewers, as text for the Short script prompt."""
+    rows = [o for o in load_openings()["shorts"].values()
+            if o.get("stayed_pct") is not None and o.get("views", 0) >= OPENING_MIN_VIEWS]
+    if len(rows) < 2 * count:
+        return ""
+    rows.sort(key=lambda o: -o["stayed_pct"])
+
+    def line(o: dict) -> str:
+        return (f'  - {o["stayed_pct"]}% stayed: hook text "{o["hook_text"]}", first line "{o["first_line"]}", '
+                f'first shot: {o["first_shot"] or "?"}')
+
+    return ("Openings measured on this channel (\"stayed\" = viewers who didn't swipe away in the first second; "
+            "it decides how far YouTube pushes a Short). Copy what the best ones do, avoid what the worst do:\n"
+            "Best:\n" + "\n".join(line(o) for o in rows[:count]) + "\n"
+            "Worst:\n" + "\n".join(line(o) for o in rows[-count:]))
 
 
 def prompt_block(data: dict | None) -> str:

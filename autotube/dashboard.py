@@ -7,6 +7,7 @@ import logging
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -17,14 +18,13 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_file
 
-from . import computers, history, making, pause, updates, uploader
-from .autopilot import (BUSY, SingleInstance, _spawn_detached, ensure_running, load_state, next_run, run_forever,
-                        upcoming)
+from . import computers, history, making, pause, posts, updates, uploader, wikimedia
+from .autopilot import BUSY, SingleInstance, _spawn_detached, coming_up, ensure_running, next_run, run_forever
 from .config import load_config
 from .desktop import ICON_ICO, ICON_PNG
 from .llm import writer_status
-from .pipeline import JobOptions, Pipeline, read_queue
-from .utils import find_tool, is_temporary_error, log
+from .pipeline import JobOptions, Pipeline
+from .utils import data_home, find_tool, is_temporary_error, log
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 app = Flask(__name__)
@@ -170,6 +170,105 @@ def open_url():
     return jsonify({"ok": True})
 
 
+HEALTH_RECENT = 5  # finished video attempts the "Recent videos" check looks at
+_health_cache: dict = {"at": 0.0, "data": None}
+
+
+def _short_reason(error: str) -> str:
+    """The first sentence of a failure, short enough for the sidebar."""
+    first = re.split(r" \(|\. |; ", " ".join(str(error or "").split()), maxsplit=1)[0].rstrip(".")
+    return first[:90] + ("…" if len(first) > 90 else "")
+
+
+def _health(cfg: dict, checks: dict, writer_name: str, autopilot_running: bool, pending: int) -> dict:
+    """The sidebar's health bar (user request, 9 Dec 2026): one score from 0 to 100 and the checks behind it.
+    Each check is ok (full weight), warn (half) or bad (none); the weights say how much it stops videos going out.
+    The slower parts (history, disk) are read at most every 10 seconds; the page asks every 1.5 s."""
+    items: list[dict] = []
+
+    def add(key: str, name: str, weight: int, level: str, note: str) -> None:
+        items.append({"key": key, "name": name, "weight": weight, "level": level, "note": note})
+
+    if pause.is_paused():
+        add("autopilot", "Autopilot", 25, "warn", "Paused by you: press Resume to make videos again.")
+    elif autopilot.get("error"):
+        add("autopilot", "Autopilot", 25, "bad", f"Stopped: {_short_reason(autopilot['error'])}")
+    elif autopilot_running:
+        add("autopilot", "Autopilot", 25, "ok", "On: videos are made on the schedule.")
+    else:
+        add("autopilot", "Autopilot", 25, "bad", "Off: no videos will be made. Turn it on in Autopilot.")
+
+    if not checks["youtube"]:
+        add("youtube", "YouTube", 20, "bad", "Not connected: uploads can't go out. Click Connect YouTube.")
+    elif pending:
+        add("youtube", "YouTube", 20, "warn", f"{pending} upload{'s' if pending != 1 else ''} failed and will be retried.")
+    else:
+        add("youtube", "YouTube", 20, "ok", "Connected.")
+
+    add("writer", f"AI writer ({writer_name})", 15, "ok" if checks["writer"] else "bad",
+        "Ready." if checks["writer"] else "No API key: scripts can't be written. Add it to .env.")
+
+    if time.monotonic() - _health_cache["at"] > 10 or _health_cache["data"] is None:
+        slow: dict = {"recent": None, "free_gb": None}
+        try:
+            done = [r for r in history.recent(30) if r.get("status") in ("rendered", "uploaded", "failed")]
+            slow["recent"] = done[:HEALTH_RECENT]
+        except Exception as exc:
+            log.debug("Health: couldn't read the history: %s", exc)
+        try:
+            slow["free_gb"] = shutil.disk_usage(data_home()).free / 1e9
+        except OSError:
+            pass
+        _health_cache.update(at=time.monotonic(), data=slow)
+    slow = _health_cache["data"]
+
+    recent = slow["recent"]
+    if recent is None:
+        add("recent", "Recent videos", 20, "warn", "Couldn't read the video history.")
+    elif not recent:
+        add("recent", "Recent videos", 20, "ok", "No videos made yet.")
+    else:
+        failed = [r for r in recent if r.get("status") == "failed"]
+        n = len(recent)
+        streak = next((i for i, r in enumerate(recent) if r.get("status") != "failed"), n)  # failures in a row, newest first
+        why = _short_reason(failed[0].get("error") or "unknown error") if failed else ""
+        if not failed:
+            add("recent", "Recent videos", 20, "ok", f"The last {n} were made without errors." if n > 1
+                else "The last one was made without errors.")
+        elif streak >= 2 or len(failed) * 2 > n:
+            add("recent", "Recent videos", 20, "bad", (f"The last {streak} tries failed: {why}." if streak >= 2
+                else f"{len(failed)} of the last {n} failed: {why}."))
+        elif streak == 1:
+            add("recent", "Recent videos", 20, "warn", f"The latest try failed: {why}. It is tried again later.")
+        else:  # it went wrong before, but the newest one worked
+            add("recent", "Recent videos", 20, "ok", f"The latest was made fine ({len(failed)} of the last {n} "
+                f"failed earlier: {why}).")
+
+    free = slow["free_gb"]
+    if free is None:
+        add("disk", "Disk space", 10, "warn", "Couldn't read the free space.")
+    else:
+        level = "ok" if free >= 20 else "warn" if free >= 5 else "bad"
+        add("disk", "Disk space", 10, level, f"{free:.0f} GB free" + ("." if level == "ok" else
+            ": old videos already on YouTube are cleared automatically; free up more if it keeps dropping."))
+
+    add("ffmpeg", "FFmpeg", 10, "ok" if checks["ffmpeg"] else "bad",
+        "Ready." if checks["ffmpeg"] else "Not found: videos can't be rendered.")
+    add("footage", "Stock footage", 5, "ok" if checks["footage"] else "warn",
+        "Pixabay/Pexels key found." if checks["footage"] else "No Pixabay or Pexels key: fewer clips to choose from.")
+
+    rest = max(wikimedia.resting("api"), wikimedia.resting("files"))
+    add("wikimedia", "Wikimedia photos", 5, "warn" if rest > 0 else "ok",
+        f"Asked to slow down: back in {max(1, round(rest / 60))} min." if rest > 0 else "Available.")
+
+    total = sum(i["weight"] for i in items)
+    got = sum(i["weight"] * {"ok": 1.0, "warn": 0.5}.get(i["level"], 0.0) for i in items)
+    score = round(100 * got / total) if total else 0
+    problems = [i for i in items if i["level"] != "ok"]
+    return {"score": score, "level": "ok" if score >= 85 else "warn" if score >= 60 else "bad",
+            "problems": len(problems), "items": items}
+
+
 @app.get("/api/status")
 def status():
     cfg = load_config()
@@ -190,6 +289,18 @@ def status():
                 background = {"next_run": when.isoformat(timespec="minutes"), "next_format": item.get("format", "short")}
             except Exception:
                 background = {"next_run": None, "next_format": None}
+    checks = {
+        "writer": writer_ok,
+        "footage": bool(os.environ.get("PEXELS_API_KEY", "").strip() or os.environ.get("PIXABAY_API_KEY", "").strip()),
+        "youtube": uploader.is_authorized(),
+        "ffmpeg": ffmpeg_ok,
+    }
+    pending = len(history.pending_uploads())
+    try:
+        health = _health(cfg, checks, writer_name, bool(autopilot["on"] or background), pending)
+    except Exception as exc:  # the bar is extra: never let it break the page
+        log.warning("Couldn't work out the health bar: %s", exc)
+        health = None
     return jsonify({
         "autopilot_background": background,
         "job": runner.state,
@@ -202,13 +313,9 @@ def status():
         "youtube": {"connected": uploader.is_authorized(), "channel": uploader.channel_name(),
                     "connecting": youtube["connecting"], "error": youtube["error"],
                     "client_file": uploader.has_client_file(),
-                    "pending_uploads": len(history.pending_uploads())},
-        "checks": {
-            "writer": writer_ok,
-            "footage": bool(os.environ.get("PEXELS_API_KEY", "").strip() or os.environ.get("PIXABAY_API_KEY", "").strip()),
-            "youtube": uploader.is_authorized(),
-            "ffmpeg": ffmpeg_ok,
-        },
+                    "pending_uploads": pending},
+        "checks": checks,
+        "health": health,
         "making": making.current(),  # the video being made now (here or by the background autopilot), or the last one
         "computers": _computers(cfg),
         "version": updates.VERSION,  # the page reloads itself when AutoTube Studio restarted with a new version
@@ -379,28 +486,252 @@ def media_post(vid: int):
     return send_file(path, conditional=True, download_name=f"post-{vid}.jpg")
 
 
+@app.get("/api/daily-posts")
+def daily_posts():
+    """Today's two channel posts (a poll and a video's post), filled in by the AI in the background."""
+    cfg = load_config()
+    pcfg = cfg.get("posts") or {}
+    if not pcfg.get("daily", True):
+        return jsonify({"off": True})
+    data = posts.load()
+    if not data or data.get("poll") is None or data.get("video") is None:
+        posts.ensure_in_background(cfg)
+    data = data or {}
+    video = None
+    if data.get("video"):
+        row = history.get(int(data["video"])) or {}
+        text = Pipeline(cfg).write_post(int(data["video"])) if row else None
+        if text:
+            video = {"id": row["id"], "title": row.get("title"), "text": text,
+                     "picture": bool(row.get("folder") and (Path(row["folder"]) / "post.jpg").exists())}
+    return jsonify({"day": data.get("day"), "poll": data.get("poll"), "video": video,
+                    "posted": data.get("posted") or {}, "writing": posts.writing(),
+                    "poll_error": data.get("poll_error"), "posts_url": uploader.posts_url(),
+                    "poll_time": pcfg.get("poll_time", "11:00"), "video_time": pcfg.get("video_time", "19:30")})
+
+
+@app.post("/api/daily-posts/posted")
+def daily_post_posted():
+    body = request.get_json(force=True, silent=True) or {}
+    which = body.get("which")
+    if which == "milestone":
+        from . import growth
+
+        growth.mark_milestone_posted(bool(body.get("done", True)))
+        return jsonify({"ok": True})
+    if which not in ("poll", "video"):
+        abort(400)
+    posts.mark_posted(which, bool(body.get("done", True)))
+    return jsonify({"ok": True})
+
+
+@app.get("/api/milestone-post")
+def milestone_post():
+    """A celebration post with a "which topic next?" poll, ready when the channel passes a subscriber milestone."""
+    from . import growth
+
+    return jsonify({"post": growth.milestone_post()})
+
+
+@app.get("/api/related")
+def related():
+    """Shorts and the long video picked as each one's "Related video" (set by hand in YouTube Studio)."""
+    from . import growth
+
+    return jsonify({"links": growth.related_links()})
+
+
+@app.post("/api/related/done")
+def related_done():
+    from . import growth
+
+    body = request.get_json(force=True, silent=True) or {}
+    if not body.get("id"):
+        abort(400)
+    growth.mark_related(str(body["id"]), bool(body.get("done", True)))
+    return jsonify({"ok": True})
+
+
+_subs_cache: dict = {"at": 0.0, "data": None}
+
+
+@app.get("/api/subscribers")
+def subscribers_by_video():
+    """Which videos brought subscribers in the last 90 days (YouTube Analytics, read-only; cached for an hour)."""
+    from . import insights
+
+    if _subs_cache["data"] is not None and time.time() - _subs_cache["at"] < 3600 \
+            and not request.args.get("refresh"):
+        return jsonify(_subs_cache["data"])
+    if not uploader.has_analytics():
+        return jsonify({"videos": [], "note": "Reconnect YouTube to allow analytics."})
+    try:
+        subs = insights.fetch_subscribers(90)
+    except Exception as exc:
+        return jsonify({"videos": [], "note": f"YouTube Analytics didn't answer: {str(exc)[:160]}"})
+    rows = {r["youtube_id"]: r for r in history.recent(1000) if r.get("youtube_id")}
+    top = sorted(subs.items(), key=lambda kv: (-kv[1]["gained"], -kv[1]["views"]))[:15]
+    missing = [vid for vid, _ in top if vid not in rows]
+    titles = {}
+    if missing:
+        try:
+            for v in uploader.client().videos().list(part="snippet", id=",".join(missing)).execute().get("items", []):
+                titles[v["id"]] = v["snippet"]["title"]
+        except Exception:
+            pass
+    videos = [{"id": vid, "title": (rows.get(vid) or {}).get("title") or titles.get(vid) or vid,
+               "pillar": (rows.get(vid) or {}).get("pillar") or "", "format": (rows.get(vid) or {}).get("format") or "",
+               "gained": s["gained"], "lost": s["lost"], "views": s["views"],
+               "per_1000": round(1000 * s["gained"] / s["views"], 2) if s["views"] else 0}
+              for vid, s in top if s["gained"] > 0]
+    data = {"videos": videos, "total": sum(s["gained"] - s["lost"] for s in subs.values()), "days": 90}
+    _subs_cache.update(at=time.time(), data=data)
+    return jsonify(data)
+
+
+_report_job = {"running": False, "error": None}
+
+
+@app.get("/api/report")
+def weekly_report():
+    """The latest weekly "what worked" report."""
+    from . import report
+
+    return jsonify({"report": report.latest(), "making": _report_job["running"], "error": _report_job["error"]})
+
+
+@app.post("/api/report/make")
+def weekly_report_make():
+    """Make the report now (in the background: it reads YouTube and asks the AI)."""
+    from . import report
+
+    if _report_job["running"]:
+        return jsonify({"ok": True})
+
+    def work():
+        _report_job.update(running=True, error=None)
+        try:
+            report.build(load_config())
+        except Exception as exc:
+            log.warning("Weekly report failed: %s", exc)
+            _report_job["error"] = str(exc)[:300]
+        finally:
+            _report_job["running"] = False
+
+    threading.Thread(target=work, daemon=True, name="weekly-report").start()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/grow")
+def grow():
+    """The Grow card: comment reply drafts waiting for you, breaking-news Shorts and sequels the autopilot queued,
+    and the Reels folder. New comments are looked for in the background (at most every 20 minutes)."""
+    from . import growth
+
+    cfg = load_config()
+    if uploader.is_authorized() and uploader.can_manage():
+        growth.fetch_in_background(cfg)
+    data = growth.summary(cfg)
+    data["can_reply"] = uploader.can_manage()
+    data["fetching"] = growth._fetching.is_set()
+    return jsonify(data)
+
+
+@app.post("/api/grow/reply")
+def grow_reply():
+    """You approved a reply (maybe edited): post it under that comment as the channel."""
+    from . import growth
+
+    body = request.get_json(force=True, silent=True) or {}
+    thread, text = str(body.get("id") or ""), str(body.get("text") or "").strip()
+    if not thread:
+        abort(400)
+    if body.get("skip"):
+        growth.skip_comment(thread)
+        return jsonify({"ok": True})
+    if not text:
+        return jsonify({"ok": False, "error": "The reply is empty."}), 400
+    try:
+        growth.post_reply(thread, text[:1000])
+    except Exception as exc:
+        log.warning("Couldn't post the reply: %s", exc)
+        return jsonify({"ok": False, "error": str(exc)[:300]}), 502
+    return jsonify({"ok": True})
+
+
+@app.post("/api/grow/request")
+def grow_request():
+    """A topic viewers asked for: queue it next (as a Short or a long video) or dismiss it."""
+    from . import growth
+
+    body = request.get_json(force=True, silent=True) or {}
+    key, action = str(body.get("key") or ""), body.get("action")
+    if not key or action not in ("short", "long", "dismiss"):
+        abort(400)
+    try:
+        if action == "dismiss":
+            growth.dismiss_request(key)
+        else:
+            growth.queue_request(key, action)
+    except KeyError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    return jsonify({"ok": True})
+
+
+@app.post("/api/grow/gold")
+def grow_gold():
+    """A gold-mine idea: queue it next (as a Short or a long video) or dismiss it; or "scout" to search now."""
+    from . import growth
+
+    body = request.get_json(force=True, silent=True) or {}
+    key, action = str(body.get("key") or ""), body.get("action")
+    if action == "scout":
+        if not uploader.is_authorized():
+            return jsonify({"ok": False, "error": "Connect YouTube first."}), 400
+        started = growth.scout_in_background(load_config())
+        return jsonify({"ok": started, "error": None if started else
+                        "Already searched in the last 6 hours (each search uses YouTube API units)."})
+    if not key or action not in ("short", "long", "dismiss"):
+        abort(400)
+    try:
+        if action == "dismiss":
+            growth.dismiss_gold(key)
+        else:
+            growth.queue_gold(key, action)
+    except KeyError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    return jsonify({"ok": True})
+
+
+@app.post("/api/grow/pinned")
+def grow_pinned():
+    from . import growth
+
+    body = request.get_json(force=True, silent=True) or {}
+    if not body.get("id"):
+        abort(400)
+    growth.mark_pinned(str(body["id"]))
+    return jsonify({"ok": True})
+
+
+@app.post("/api/grow/open-reels")
+def grow_open_reels():
+    from . import growth
+
+    folder = growth.reels_dir(load_config())
+    if not folder:
+        return jsonify({"ok": False, "error": "Reels files are turned off in config.yaml"}), 400
+    folder.mkdir(parents=True, exist_ok=True)
+    if hasattr(os, "startfile"):
+        os.startfile(folder)  # type: ignore[attr-defined]
+    return jsonify({"ok": True})
+
+
 @app.get("/api/topics")
 def topics():
     """Coming up: the topics queued in topics.txt in the order they get used, each with the time of the
     autopilot video it goes to, assuming every video works (the page shows times while the autopilot is on)."""
-    cfg = load_config()
-    ap = cfg["autopilot"]
-    queued, last_research = read_queue()
-    try:  # this computer's slots (with two computers, the other one's topics wait for it)
-        runs = upcoming(computers.my_schedule(cfg), load_state(), dt.datetime.now(),
-                        float(ap.get("catch_up_hours", 24) or 0))
-    except Exception as exc:  # e.g. a typo in the schedule; still show the list
-        log.debug("Could not plan the coming videos: %s", exc)
-        runs = []
-    free = list(range(len(queued)))  # topics not yet given a video, top first
-    for when, fmt, retry in runs:
-        if not free:
-            break
-        for n, i in enumerate(free):
-            if queued[i]["format"] in (None, fmt):  # the same rule the autopilot uses to take a topic
-                queued[i].update(when=when.isoformat(timespec="minutes"), slot=fmt, retry=retry)
-                del free[n]
-                break
+    queued, last_research, _ = coming_up(load_config())
     return jsonify({"topics": queued, "last_research": last_research})
 
 
@@ -426,6 +757,22 @@ def upload(vid: int):
         runner.uploading.add(vid)
     runner.submit("upload", {"vid": vid, "privacy": data.get("privacy") or None})
     return jsonify({"queued": True})
+
+
+_approve_lock = threading.Lock()
+
+
+@app.post("/api/approve/<int:vid>")
+def approve(vid: int):
+    """A held private draft you watched and liked gets the next free publish time. Runs now, not behind a render in
+    the job queue: it's one quick YouTube call."""
+    with _approve_lock:  # two clicks (or two videos) must not take the same publish time
+        try:
+            slot = Pipeline(load_config()).approve(vid)
+        except Exception as exc:
+            log.error("Couldn't approve #%d: %s", vid, exc)
+            return jsonify({"ok": False, "error": str(exc)})
+    return jsonify({"ok": True, "publish_at": None if slot == "by-you" else slot})
 
 
 @app.post("/api/youtube/connect")
@@ -578,6 +925,10 @@ def serve(port: int = 8765, open_browser: bool = True, idle_exit: float | None =
         threading.Thread(target=_restart_when_updated, args=(float(os.environ.get("AUTOTUBE_UPDATE_CHECK", 60)),),
                          daemon=True, name="update-check").start()
     threading.Thread(target=_keep_autopilot_on, daemon=True, name="autopilot-keeper").start()
+    from . import alerts  # new comments every 15 min; phone alerts (alerts.ntfy_topic) for hits and waiting comments
+
+    threading.Thread(target=alerts.watch, args=(load_config, threading.Event()), daemon=True,
+                     name="alerts").start()
     if open_browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     if sock is None:

@@ -533,12 +533,20 @@ def icon(name: str, size: int) -> Image.Image:
             E(c, c + (y + 0.08) * r, 0.62 * r, 0.2 * r, (200, 150, 20))
             E(c, c + y * r, 0.62 * r, 0.2 * r, (255, 200, 40))
         d.text((c, c - 0.25 * r), "$", fill=(200, 150, 20), font=_font(int(0.35 * r)), anchor="mm")
-    elif n == "radar":
-        d.pieslice((c - 0.8 * r, c - 0.5 * r, c + 0.8 * r, c + 1.1 * r), 180, 360, fill=(220, 224, 232))
-        R(-0.06, 0.3, 0.06, 0.9, (120, 130, 145))
+    elif n == "radar":  # a dish on a pedestal, tilted up to the right, sending out waves
+        P([(-0.1, 0.0), (0.1, 0.0), (0.34, 0.88), (-0.34, 0.88)], (120, 130, 145))
+        R(-0.45, 0.78, 0.45, 0.9, (100, 108, 122), 0.04)
+        dish = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+        dd = ImageDraw.Draw(dish)
+        dd.chord((c - 0.66 * r, c - 0.62 * r, c + 0.66 * r, c + 0.22 * r), 0, 180, fill=(220, 224, 232))
+        dd.chord((c - 0.66 * r, c - 0.3 * r, c + 0.66 * r, c - 0.1 * r), 180, 360, fill=(190, 196, 208))
+        dd.line((c, c - 0.2 * r, c, c - 0.58 * r), fill=(150, 156, 170), width=int(0.06 * r))
+        dd.ellipse((c - 0.07 * r, c - 0.65 * r, c + 0.07 * r, c - 0.51 * r), fill=(235, 80, 70))
+        img.alpha_composite(dish.rotate(-32, center=(c, c - 0.1 * r), resample=Image.BICUBIC))
+        d = ImageDraw.Draw(img)
         for k in range(3):
-            rr = (0.4 + k * 0.25) * r
-            d.arc((c + 0.3 * r - rr, c - 0.6 * r - rr, c + 0.3 * r + rr, c - 0.6 * r + rr), 280, 350,
+            rr = (0.2 + k * 0.2) * r
+            d.arc((c + 0.42 * r - rr, c - 0.62 * r - rr, c + 0.42 * r + rr, c - 0.62 * r + rr), 285, 345,
                   fill=(80, 220, 150), width=int(0.07 * r))
     elif n == "shield":
         P([(-0.7, -0.75), (0.7, -0.75), (0.7, 0.05), (0, 0.9), (-0.7, 0.05)], (60, 120, 220))
@@ -605,6 +613,26 @@ def icon(name: str, size: int) -> Image.Image:
         for x in (-0.5, -0.2, 0.1, 0.4):
             E(c + x * r, c + 0.07 * r, 0.06 * r, 0.06 * r, (250, 220, 120))
         P([(-0.9, 0.0), (-1.0, -0.25), (-1.0, 0.35), (-0.9, 0.2)], (50, 56, 70))
+    elif n == "helicopter":
+        body, dark = (104, 116, 104), (62, 70, 64)
+        P([(-0.35, -0.04), (-0.95, -0.1), (-0.95, 0.02), (-0.35, 0.16)], body)       # tail boom
+        P([(-0.97, -0.36), (-0.86, -0.36), (-0.84, 0.03), (-0.97, 0.03)], dark)        # tail fin
+        E(c - 0.9 * r, c - 0.16 * r, 0.05 * r, 0.2 * r, (170, 176, 170))               # tail rotor
+        E(c + 0.02 * r, c + 0.06 * r, 0.5 * r, 0.3 * r, body)                          # cabin
+        d.pieslice((c - 0.02 * r, c - 0.2 * r, c + 0.5 * r, c + 0.3 * r), 270, 360, fill=(170, 210, 240))  # window
+        R(-0.06, -0.38, 0.04, -0.22, dark)                                              # mast
+        R(-0.95, -0.45, 0.85, -0.38, dark, 0.03)                                        # main rotor
+        R(-0.28, 0.32, -0.22, 0.48, dark)                                               # skid struts
+        R(0.2, 0.32, 0.26, 0.48, dark)
+        R(-0.48, 0.46, 0.5, 0.53, dark, 0.03)                                           # skid
+    elif n == "tank":
+        R(-0.92, 0.12, 0.92, 0.52, (58, 64, 54), 0.2)                                   # tracks
+        for x in (-0.66, -0.33, 0.0, 0.33, 0.66):
+            E(c + x * r, c + 0.32 * r, 0.12 * r, 0.12 * r, (120, 128, 108))
+        P([(-0.88, 0.14), (0.88, 0.14), (0.72, -0.1), (-0.76, -0.1)], (98, 112, 76))  # hull
+        R(-0.42, -0.4, 0.3, -0.08, (108, 124, 84), 0.14)                                # turret
+        R(0.24, -0.3, 0.98, -0.21, (84, 96, 66), 0.03)                                  # gun
+        R(-0.2, -0.5, -0.04, -0.4, (84, 96, 66), 0.02)                                  # hatch
     elif n == "atom":
         for ang in (0, 60, 120):
             orbit = Image.new("RGBA", (S, S), (0, 0, 0, 0))
@@ -659,6 +687,70 @@ def icon(name: str, size: int) -> Image.Image:
         E(c - 0.25 * r, c - 0.15 * r, 0.17 * r, 0.2 * r, INK)
         E(c + 0.25 * r, c - 0.15 * r, 0.17 * r, 0.2 * r, INK)
         P([(0, 0.05), (-0.08, 0.2), (0.08, 0.2)], INK)
+    elif n == "black_hole":  # a glowing, tilted accretion disk around a pitch-black shadow
+        for k, col in enumerate(((255, 120, 20), (255, 170, 50), (255, 225, 140))):
+            w_ = 0.95 - k * 0.12
+            d.ellipse((c - w_ * r, c - 0.3 * r + k * 0.04 * r, c + w_ * r, c + 0.3 * r - k * 0.04 * r),
+                      outline=col, width=int((0.12 - k * 0.03) * r))
+        E(c, c, 0.42 * r, 0.42 * r, (255, 190, 90))
+        E(c, c, 0.36 * r, 0.36 * r, (4, 4, 8))
+        d.arc((c - 0.95 * r, c - 0.3 * r, c + 0.95 * r, c + 0.3 * r), 0, 180, fill=(255, 150, 40), width=int(0.1 * r))
+    elif n == "galaxy":  # a glowing disc with three spiral arms of stars around a bright core
+        E(c, c, 0.92 * r, 0.62 * r, (60, 40, 120))
+        E(c, c, 0.6 * r, 0.4 * r, (100, 70, 170))
+        for arm in range(3):
+            for k in range(30):
+                t = k / 30
+                a_ = arm * 2 * math.pi / 3 + t * 3.0
+                rr = 0.1 + t * 0.78
+                dot = (0.12 - t * 0.07) * r
+                col = _lerp((255, 240, 210), (190, 160, 255), t)
+                E(c + math.cos(a_) * rr * r, c + math.sin(a_) * rr * r * 0.65, dot, dot * 0.8, col)
+        E(c, c, 0.24 * r, 0.17 * r, (255, 248, 230))
+    elif n == "space_station":
+        R(-0.12, -0.5, 0.12, 0.5, (200, 200, 210), 0.05)
+        R(-0.9, -0.05, 0.9, 0.05, (170, 170, 180))
+        for x in (-0.85, -0.55, 0.35, 0.65):
+            R(x, -0.45, x + 0.22, -0.08, (60, 90, 190))
+            R(x, 0.08, x + 0.22, 0.45, (60, 90, 190))
+        E(c, c, 0.16 * r, 0.16 * r, (230, 230, 235))
+    elif n == "telescope":  # a gold-mirrored space telescope (hexagon segments) on a sunshield
+        P([(-0.95, 0.45), (0.95, 0.45), (0.7, 0.7), (-0.7, 0.7)], (200, 130, 200))
+        for gx, gy in ((0, -0.2), (-0.26, -0.05), (0.26, -0.05), (-0.26, -0.35), (0.26, -0.35), (0, -0.5), (0, 0.1)):
+            P([(gx + 0.15 * math.cos(math.pi / 3 * k), gy + 0.15 * math.sin(math.pi / 3 * k)) for k in range(6)],
+              (235, 180, 40))
+        R(-0.04, 0.1, 0.04, 0.45, (90, 90, 100))
+    elif n == "astronaut":
+        R(-0.35, -0.05, 0.35, 0.65, (240, 240, 245), 0.18)
+        E(c, c - 0.35 * r, 0.38 * r, 0.38 * r, (240, 240, 245))
+        E(c, c - 0.35 * r, 0.26 * r, 0.22 * r, (40, 60, 110))
+        E(c + 0.08 * r, c - 0.42 * r, 0.07 * r, 0.05 * r, (160, 200, 255))
+        R(-0.6, 0.0, -0.35, 0.45, (230, 230, 235), 0.1)
+        R(0.35, 0.0, 0.6, 0.45, (230, 230, 235), 0.1)
+        R(-0.15, 0.15, 0.15, 0.32, (230, 80, 60), 0.04)
+    elif n == "rover":
+        R(-0.6, -0.15, 0.6, 0.2, (225, 225, 230), 0.05)
+        R(-0.05, -0.65, 0.07, -0.15, (150, 150, 160))
+        R(-0.2, -0.78, 0.22, -0.6, (200, 200, 210), 0.05)
+        E(c + 0.08 * r, c - 0.69 * r, 0.06 * r, 0.06 * r, (40, 40, 50))
+        for x in (-0.5, 0.0, 0.5):
+            E(c + x * r, c + 0.45 * r, 0.18 * r, 0.18 * r, (50, 50, 60))
+            E(c + x * r, c + 0.45 * r, 0.07 * r, 0.07 * r, (150, 150, 160))
+    elif n == "comet":
+        P([(0.35, -0.35), (-0.95, 0.6), (-0.7, 0.85), (0.5, -0.2)], (120, 190, 255))
+        P([(0.3, -0.25), (-0.95, 0.85), (0.45, -0.15)], (190, 225, 255))
+        E(c + 0.42 * r, c - 0.3 * r, 0.2 * r, 0.2 * r, (240, 250, 255))
+    elif n == "asteroid":
+        rng_ = random.Random(11)
+        P([(0.7 * math.cos(a_) * rng_.uniform(0.75, 1.0), 0.6 * math.sin(a_) * rng_.uniform(0.75, 1.0))
+           for a_ in [k * math.pi / 6 for k in range(12)]], (130, 115, 100))
+        for x, y, rr in ((-0.2, -0.15, 0.14), (0.25, 0.1, 0.1), (-0.05, 0.25, 0.08)):
+            E(c + x * r, c + y * r, rr * r, rr * r, (95, 85, 75))
+    elif n == "mars":
+        E(c, c, 0.65 * r, 0.65 * r, (200, 85, 45))
+        for x, y, rx, ry in ((-0.2, -0.2, 0.2, 0.1), (0.25, 0.15, 0.15, 0.08), (-0.1, 0.3, 0.12, 0.06)):
+            E(c + x * r, c + y * r, rx * r, ry * r, (160, 60, 35))
+        E(c, c - 0.58 * r, 0.2 * r, 0.06 * r, (245, 240, 235))
     return img.resize((size, size), Image.BOX)
 
 
@@ -993,15 +1085,25 @@ class Layout:
     def __init__(self, w: int, h: int):
         self.w, self.h, self.vertical = w, h, h > w
         if self.vertical:
-            self.ground, self.fig_h, self.fig_x = 0.93, 0.31, 0.5
-            self.props_y, self.callout_y = 0.43, 0.315
-            self.props_x = [0.5], [0.32, 0.68]
-            self.icon = int(w * 0.24)
+            # On a phone, YouTube covers the bottom fifth of a Short (title, channel, music) and the right edge from
+            # the middle down (like, comment, share). So "you" stands with feet at 80% of the height, the big
+            # icons fill the sky above (where only clouds were), the callout sits above them, and the captions
+            # (pipeline: pop_y 0.50) go between the icons and the head. Until 6 Dec 2026: feet at 93%, icons a
+            # quarter of the width at 43%.
+            self.ground, self.fig_h, self.fig_x = 0.80, 0.235, 0.5
+            self.props_y, self.callout_y = 0.335, 0.19
+            self.props_x = [0.5], [0.29, 0.71]
+            self.icon, self.icon2 = int(w * 0.36), int(w * 0.31)  # one icon / each of two
+            # the first scene: the hook text fills the top, so its icons sit smaller, under it
+            self.first_props_y, self.first_icon = 0.39, int(w * 0.26)
+            self.others_x = [0.2, 0.77]
         else:
             self.ground, self.fig_h, self.fig_x = 0.9, 0.56, 0.27
             self.props_y, self.callout_y = 0.5, 0.2
             self.props_x = [0.74], [0.64, 0.86]  # people on the left half, icons on the right
-            self.icon = int(h * 0.3)
+            self.icon = self.icon2 = int(h * 0.3)
+            self.first_props_y, self.first_icon = self.props_y, self.icon
+            self.others_x = [0.1, 0.45]
 
 
 def render_scene(scene: dict, duration: float, out: Path, w: int, h: int, seed: int, index: int,
@@ -1019,7 +1121,10 @@ def render_scene(scene: dict, duration: float, out: Path, w: int, h: int, seed: 
     callout = " ".join(str(scene.get("callout") or "").split())[:24]
     others = max(0, min(2, int(scene.get("others") or 0)))
     rng = random.Random(seed * 100 + index)
-    icons = [icon(p, L.icon) for p in props]
+    first = index == 0
+    size = L.first_icon if first else (L.icon if len(props) <= 1 else L.icon2)
+    icons = [icon(p, size) for p in props]
+    props_y = L.first_props_y if first else L.props_y
     frames = max(1, round(duration * FPS))
     fig_h = int(L.fig_h * h)
     pan = (bg.width - w) * (0.0 if index % 2 else 1.0)  # alternate the drift direction scene to scene
@@ -1029,7 +1134,7 @@ def render_scene(scene: dict, duration: float, out: Path, w: int, h: int, seed: 
     if action in ("walk", "run"):
         span = 0.22 if L.vertical else 0.12
         x_start, x_end = L.fig_x - span, L.fig_x + span
-    other_spots = ([0.18, 0.82] if L.vertical else [0.1, 0.45])[:others]
+    other_spots = L.others_x[:others]
     other_cols = [(52, 44, 74), (36, 58, 76)]
     # the others react to what "you" is going through
     react = {"scared": ("shock", "scared"), "surprised": ("shock", "surprised"), "happy": ("cheer", "happy"),
@@ -1073,7 +1178,7 @@ def render_scene(scene: dict, duration: float, out: Path, w: int, h: int, seed: 
                     continue
                 isz = max(2, int(ic.width * sc))
                 im = ic.resize((isz, isz), Image.BILINEAR) if isz != ic.width else ic
-                cy = L.props_y * h + math.sin(t * 2.1 + k) * h * 0.008
+                cy = props_y * h + math.sin(t * 2.1 + k) * h * 0.008
                 frame.paste(im, (int(xs[k] * w - isz / 2), int(cy - isz / 2)), im)
             # the callout
             if callout:

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .utils import ROOT, log
 
-SETTLE_SECONDS = float(os.environ.get("AUTOTUBE_UPDATE_SETTLE", 600))  # unchanged this long before a restart
+SETTLE_SECONDS = float(os.environ.get("AUTOTUBE_UPDATE_SETTLE", 120))  # unchanged this long before a restart
 CODE_FILES = ("main.py", "requirements.txt", "autotube/*.py", "autotube/web/*")
 LOAD_CHECK = "import autotube.autopilot, autotube.dashboard, autotube.desktop, autotube.pipeline"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0

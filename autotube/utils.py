@@ -53,6 +53,20 @@ class stay_awake:
         return False
 
 
+def system_awake(on: bool) -> None:
+    """Hold (on) or release (off) this thread's request that Windows doesn't go to sleep on its own. The autopilot
+    holds it from just before a video's time until the video is made: when Windows wakes the PC from sleep for a
+    video, it falls back asleep within about 2 minutes unless a program asks it to stay up."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(
+            stay_awake.ES_CONTINUOUS | (stay_awake.ES_SYSTEM_REQUIRED if on else 0))
+    except Exception:
+        pass
+
+
 def full_speed(handle=None) -> bool:
     """Ask Windows not to run this process (or a child, by handle) in power-saving "efficiency mode".
     Windows 11 does that to background programs with no window, like the autopilot and its ffmpeg runs: on

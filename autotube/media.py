@@ -2,7 +2,12 @@
 
 Wikimedia Commons adds real footage and photos of the exact subject (Tejas, BrahMos, INS Vikrant, PSLV...), which
 the stock sites don't have: most of it is the Indian government's own media under its open licence (GODL-India).
-Photos become moving shots in render.py (a slow camera move; a blurred backdrop in vertical videos)."""
+Photos become moving shots in render.py (a slow camera move; a blurred backdrop in vertical videos).
+
+For each machine the script names ("[shows: Pinaka multi-barrel rocket launcher]") the app first gathers the photos
+and videos filed under its Wikipedia article and its Commons category (subject_pool): a handful of cheap lookups that
+return pictures of exactly that machine, where a word search per shot returned look-alikes and used up Wikimedia's
+per-minute limit (wikimedia.py)."""
 from __future__ import annotations
 
 import hashlib
@@ -18,6 +23,7 @@ from pathlib import Path
 
 import requests
 
+from . import wikimedia
 from .utils import data_home, log, media_duration, media_size
 
 KEY_ENV = {"pexels": "PEXELS_API_KEY", "pixabay": "PIXABAY_API_KEY"}
@@ -25,12 +31,13 @@ NO_KEY_PROVIDERS = {"nasa", "commons"}  # NASA's library and Wikimedia Commons n
 IMAGE_SECONDS = 3600.0  # a photo can fill a shot of any length
 SHARP_CROP_SIDE = 1440  # pixels a clip needs on its short side when it's cropped the other way round
 COMMONS_MAX_BYTES = 150 * 1024 ** 2  # bigger Commons videos are left out (streaming them breaks when Wikimedia throttles)
-COMMONS_REST_MIN = 600  # after "too many requests", leave Commons alone at least this long (seconds)
-COMMONS_GAP = 0.5       # seconds between requests to Wikimedia: one at a time, never in bursts
+COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+WIKI_API = "https://en.wikipedia.org/w/api.php"
+WIKIDATA_API = "https://www.wikidata.org/w/api.php"
+POOL_ENOUGH = 8         # a named machine with at least this many pictures of its own skips the word search on Commons
+POOL_THIN = 15          # fewer pictures than this in its Commons category: also look one level into its subcategories
 # Pixabay tags fireworks "rocket" and "launch": they kept turning up in missile and rocket videos (24 Nov 2026).
 DECOY_TAGS = {"firework", "fireworks", "pyrotechnic", "pyrotechnics", "sparkler", "sparklers", "new year", "diwali"}
-_COMMONS_API_LOCK = threading.Lock()
-_COMMONS_LAST = [0.0]
 SEARCH_TTL = 7 * 24 * 3600
 
 # NASA's library mixes great B-roll with press conferences; skip the talking-head kinds.
@@ -42,7 +49,7 @@ NASA_BROLL = re.compile(r"\b(b-?roll|animation|visuali[sz]ation|launch|liftoff|f
 # Commons files that aren't footage of the thing itself: maps, logos, diagrams, models, VIPs posing, events.
 COMMONS_SKIP = re.compile(r"\b(maps?|logo|diagram|chart|graph|plot|flag|emblem|insignia|badge|seal|coat of arms|"
                           r"stamp|drawing|sketch|schematic|screenshot|poster|infographic|signature|banner|cartoon|"
-                          r"illustration|icon|models?|replica|toy|minister|visits?|meeting|ceremony|inaugurat\w*|"
+                          r"illustration|icon|models?|maquette|mock-?ups?|replica|toy|contract|signing|minister|visits?|meeting|ceremony|inaugurat\w*|"
                           r"address\w*|felicitat\w*|award\w*|delegation|calls on|sorties|selfie|portrait|"
                           r"exhibition|stall|bell|plaque|patch|uniform)\b", re.I)
 COMMONS_LICENCES = re.compile(r"godl|cc0|cc[- ]by|public domain|attribution", re.I)
@@ -130,19 +137,68 @@ class ShotRequest:
     quality: str = "none"                   # strong | subject | weak | generic | none (how well it matched)
     subject_expected: bool = False          # the shot's search names the video's main subject
     shows_subject: bool = False             # ...and the chosen clip is tagged with it
+    exact: str = ""                         # the exact machine the line is about ("HAL Tejas Mk1A"): searched first
+
+
+def exact_tokens(name: str) -> list[str]:
+    """The parts of an exact name a clip must mention: its model numbers ("mk1a", "30mki", "225") and its
+    longest word ("tejas", "brahmos"). Maker prefixes like HAL or INS may be missing from a photo's title."""
+    words = re.findall(r"[a-z0-9]+", re.sub(r"(?<=[a-z])[\s\-](?=\d)", "", name.lower()))  # "mk 1a" -> "mk1a"
+    numbered = [w for w in words if any(ch.isdigit() for ch in w)]
+    plain = sorted((w for w in words if w.isalpha() and len(w) >= 4), key=len, reverse=True)[:1]
+    return numbered + plain
+
+
+def shows_exact(name: str, clip: "Clip") -> bool:
+    squashed = re.sub(r"[^a-z0-9]", "", clip.tags.lower())
+    need = exact_tokens(name)
+    return bool(need) and all(t in squashed for t in need)
+
+
+RECENT_DAYS = 14  # a clip shown in a video isn't picked again for this many days (regular viewers notice repeats)
+
+
+def _used_file() -> Path:
+    return data_home() / "footage_used.json"
+
+
+def recently_used(days: int = RECENT_DAYS) -> set[str]:
+    """Clip keys used in videos of the last `days` days."""
+    try:
+        data = json.loads(_used_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    cutoff = time.time() - days * 86400
+    return {k for k, t in data.items() if t >= cutoff}
+
+
+def remember_used(keys: set[str] | list[str]) -> None:
+    """Note the clips a finished video used (older than 30 days are forgotten)."""
+    try:
+        data = json.loads(_used_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    now = time.time()
+    data = {k: t for k, t in data.items() if t >= now - 30 * 86400}
+    for k in keys:
+        if k and not k.startswith("anim:"):
+            data[k] = now
+    _used_file().write_text(json.dumps(data), encoding="utf-8")
 
 
 class StockFootage:
-    def __init__(self, cfg: dict):
-        wanted = cfg["visuals"].get("providers") or []
+    def __init__(self, cfg: dict, providers: list[str] | None = None):
+        """`providers`: this topic area's own list (a pillar's `providers`), else visuals.providers."""
+        wikimedia.configure(cfg)
+        wanted = providers or cfg["visuals"].get("providers") or []
         self.providers = [p for p in wanted
                           if p in NO_KEY_PROVIDERS or os.environ.get(KEY_ENV.get(p, ""), "").strip()]
         self.cache = data_home() / "cache"
         (self.cache / "clips").mkdir(parents=True, exist_ok=True)
         (self.cache / "search").mkdir(parents=True, exist_ok=True)
         self.http = requests.Session()
-        # Wikimedia asks for a descriptive User-Agent and throttles generic ones
-        self.http.headers["User-Agent"] = "AutoTubeStudio/1.0 (personal low-volume video maker) python-requests"
+        # Wikimedia gives apps whose User-Agent names a contact 20x the requests of anonymous ones
+        self.http.headers["User-Agent"] = wikimedia.user_agent()
         self._commons_lock = threading.Lock()  # Wikimedia throttles parallel downloads: one at a time
 
     @property
@@ -151,10 +207,12 @@ class StockFootage:
 
     # -- search -----------------------------------------------------------
 
-    def search(self, query: str, orientation: str, min_side: int) -> list[Clip]:
+    def search(self, query: str, orientation: str, min_side: int, commons: bool = True) -> list[Clip]:
+        """Every source's results for a query, best first. `commons=False` skips the word search on Commons (used
+        when the named machine's own pictures were already found)."""
         clips: list[Clip] = []
         for provider in self.providers:  # ask every source; ranking below picks the best
-            if provider == "commons" and self.commons_resting():
+            if provider == "commons" and (not commons or self.commons_resting()):
                 continue
             try:
                 clips += self._search_cached(provider, query, orientation, min_side)
@@ -270,52 +328,186 @@ class StockFootage:
         out.sort(key=lambda c: not NASA_BROLL.search(c.tags[:200]))  # B-roll and animations first
         return out[:30]
 
-    def commons_resting(self) -> bool:
-        """True while Wikimedia has asked us to slow down ("too many requests"): Commons is left out until then."""
-        try:
-            return time.time() < float((self.cache / "commons_rest_until").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
+    @staticmethod
+    def commons_resting() -> bool:
+        """True while Wikimedia has asked the app to slow down its requests: Commons isn't searched until then."""
+        return wikimedia.resting("api") > 0
 
-    def _commons_rest(self, seconds: float) -> None:
-        seconds = min(1800, max(COMMONS_REST_MIN, seconds))
-        log.info("Wikimedia asked for a pause; using the other footage sources for the next %d min",
-                 max(1, round(seconds / 60)))
-        (self.cache / "commons_rest_until").write_text(str(time.time() + seconds), encoding="utf-8")
+    @staticmethod
+    def commons_files_resting() -> bool:
+        """True while Wikimedia has asked the app to slow down its picture downloads."""
+        return wikimedia.resting("files") > 0
+
+    def _api(self, url: str, params: dict, wait: float = 0.0) -> dict:
+        resp = wikimedia.get(url, {"format": "json", **params}, session=self.http, wait=wait)
+        resp.raise_for_status()
+        return resp.json()
 
     def _commons(self, query: str, orientation: str, min_side: int) -> list[Clip]:
-        """Wikimedia Commons: real videos and photos of named machines, ships, rockets and places."""
-        def ask(kind: str) -> list[dict]:
-            with _COMMONS_API_LOCK:  # one request at a time across the whole app, a little apart
-                if self.commons_resting():
-                    raise RuntimeError("Wikimedia asked for a pause")
-                time.sleep(max(0.0, _COMMONS_LAST[0] + COMMONS_GAP - time.time()))
-                try:
-                    return self._commons_query(query, kind)
-                finally:
-                    _COMMONS_LAST[0] = time.time()
-
-        def text(meta: dict, key: str, limit: int) -> str:
-            raw = str((meta.get(key) or {}).get("value", ""))
-            return " ".join(re.sub(r"<[^>]+>", " ", raw).split())[:limit]
-
-        videos, photos = ask("video"), ask("bitmap")
-        return self._commons_clips(videos, photos, text)
+        """Wikimedia Commons word search: real videos and photos of named machines, ships, rockets and places."""
+        videos, photos = self._commons_query(query, "video"), self._commons_query(query, "bitmap")
+        return self._commons_clips(videos, photos)
 
     def _commons_query(self, query: str, kind: str) -> list[dict]:
-        resp = self.http.get("https://commons.wikimedia.org/w/api.php", params={
-            "action": "query", "format": "json", "generator": "search", "gsrsearch": f"{query} filetype:{kind}",
-            "gsrnamespace": 6, "gsrlimit": 20, "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata",
-            "iiurlwidth": 1920, "iiextmetadatafilter": "LicenseShortName|Artist|Categories|ImageDescription"},
-            timeout=25)
-        if resp.status_code == 429:  # too many requests: leave Commons alone for a while
-            after = resp.headers.get("Retry-After", "")
-            self._commons_rest(int(after) if after.isdigit() else 0)
-        resp.raise_for_status()
-        pages = (resp.json().get("query") or {}).get("pages", {}).values()
+        data = self._api(COMMONS_API, {
+            "action": "query", "generator": "search", "gsrsearch": f"{query} filetype:{kind}",
+            "gsrnamespace": 6, "gsrlimit": 20, **self._FILE_INFO})
+        pages = (data.get("query") or {}).get("pages", {}).values()
         return sorted(pages, key=lambda p: p.get("index", 0))
 
-    def _commons_clips(self, videos: list[dict], photos: list[dict], text) -> list[Clip]:
+    _FILE_INFO = {"prop": "imageinfo", "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1920,
+                  "iiextmetadatafilter": "LicenseShortName|Artist|Categories|ImageDescription"}
+
+    # -- the named machine's own pictures ---------------------------------
+
+    def subject_pool(self, name: str) -> list[Clip]:
+        """Photos and videos of one named machine ("INS Visakhapatnam", "Pinaka multi-barrel rocket launcher"): the
+        ones used in its English Wikipedia article and the ones filed in its Commons category (plus, for a thin
+        category, one level of its subcategories). Free licences only, the same filters as the word search. About
+        4-7 requests, remembered for a week; empty when Wikipedia has no article for the name."""
+        name = " ".join(str(name or "").split())
+        if not name or "commons" not in self.providers:
+            return []
+        cache_file = self.cache / "search" / (hashlib.sha1(f"pool1|{name.lower()}".encode()).hexdigest() + ".json")
+        if cache_file.exists() and time.time() - cache_file.stat().st_mtime < SEARCH_TTL:
+            try:
+                return [Clip(**c) for c in json.loads(cache_file.read_text(encoding="utf-8"))]
+            except Exception:
+                pass
+        try:
+            title, qid = self._wiki_article(name)
+            if not title:
+                clips: list[Clip] = []
+            else:
+                category = self._commons_category(qid) if qid else ""
+                pages: dict[str, dict] = {}
+                for p in self._article_files(title) + (self._category_files(category) if category else []):
+                    pages.setdefault(p.get("title", ""), p)
+                videos = [p for p in pages.values() if self._mime(p).startswith(("video/", "application/ogg"))]
+                photos = [p for p in pages.values() if self._mime(p).startswith("image/")]
+                extra = ", ".join(dict.fromkeys(x for x in (name, title, category) if x))  # no repeats
+                clips = self._commons_clips(videos, photos, extra)
+                log.info("Pictures of %s: %d from its Wikipedia article%s", name, len(clips),
+                         f" and Commons category \"{category}\"" if category else "")
+        except (wikimedia.Busy, requests.RequestException, ValueError, KeyError) as exc:
+            log.info("Couldn't look up the pictures of %s right now (%s)", name, str(exc)[:80])
+            return []  # not cached: tried again next time
+        cache_file.write_text(json.dumps([{k: v for k, v in c.__dict__.items() if k != "path"} for c in clips]),
+                              encoding="utf-8")
+        return clips
+
+    @staticmethod
+    def _mime(page: dict) -> str:
+        return str(((page.get("imageinfo") or [{}])[0]).get("mime", ""))
+
+    @staticmethod
+    def _title_tries(name: str) -> list[str]:
+        """The name and its shorter starts, each as written and in Wikipedia's sentence case ("Pinaka Multi-Barrel
+        Rocket Launcher" -> "Pinaka multi-barrel rocket launcher"); model codes and acronyms keep their capitals."""
+        words = name.split()
+        tries: list[str] = []
+        for n in range(len(words), 0, -1):
+            part = words[:n]
+            lower = part[:1] + [w if any(ch.isdigit() for ch in w) or (w.isupper() and len(w) > 1) else w.lower()
+                                for w in part[1:]]
+            for t in (" ".join(part), " ".join(lower)):
+                if t not in tries:
+                    tries.append(t)
+        return tries[:50]
+
+    def _wiki_article(self, name: str) -> tuple[str, str]:
+        """(article title, Wikidata id) for a name: an exact title or redirect first (cheap), then one search."""
+        tries = self._title_tries(name)
+        data = self._api(WIKI_API, {"action": "query", "redirects": 1, "titles": "|".join(tries),
+                                    "prop": "pageprops", "ppprop": "wikibase_item|disambiguation"}, wait=40)
+        q = data.get("query") or {}
+        moved = {n["from"]: n["to"] for n in q.get("normalized", []) + q.get("redirects", [])}
+        pages = {p["title"]: p for p in (q.get("pages") or {}).values() if "missing" not in p and "invalid" not in p}
+
+        def final(t: str) -> str:
+            for _ in range(3):
+                t = moved.get(t, t)
+            return t
+
+        def usable(p: dict | None) -> bool:
+            return bool(p) and "disambiguation" not in (p.get("pageprops") or {})
+
+        def answer(p: dict) -> tuple[str, str]:
+            return p["title"], (p.get("pageprops") or {}).get("wikibase_item", "")
+
+        n_words = len(name.split())
+        for t in [t for t in tries if len(t.split()) == n_words]:  # the full name, as written or in sentence case
+            if usable(pages.get(final(t))):
+                return answer(pages[final(t)])
+        data = self._api(WIKI_API, {"action": "query", "generator": "search", "gsrsearch": name, "gsrlimit": 3,
+                                    "gsrnamespace": 0, "prop": "pageprops", "ppprop": "wikibase_item|disambiguation"},
+                         wait=40)
+        found = sorted((data.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 9))
+        for p in found:
+            if usable(p) and self._names_it(name, p.get("title", "")):
+                return answer(p)
+        for t in [t for t in tries if 1 < len(t.split()) < n_words]:  # a shorter start of two words or more
+            p = pages.get(final(t))
+            if usable(p) and self._names_it(name, p["title"]):
+                return answer(p)
+        return "", ""
+
+    @staticmethod
+    def _names_it(name: str, title: str) -> bool:
+        """An article title that is about this name: it has the name's model number and its longest word, and its
+        first word too when that is a real name ("Pinaka", "Sukhoi"; not a 3-letter prefix like "INS" or "HAL")."""
+        squashed = re.sub(r"[^a-z0-9]", "", title.lower())
+        need = exact_tokens(name)
+        first = re.sub(r"[^a-z0-9]", "", (name.split() or [""])[0].lower())
+        if len(first) >= 4:
+            need = need + [first]
+        return bool(need) and all(t in squashed for t in need)
+
+    def _commons_category(self, qid: str) -> str:
+        """The article's Commons category (Wikidata property P373), e.g. "INS Visakhapatnam (D66)"."""
+        data = self._api(WIKIDATA_API, {"action": "wbgetentities", "ids": qid, "props": "claims"}, wait=40)
+        claims = ((data.get("entities") or {}).get(qid) or {}).get("claims") or {}
+        for c in claims.get("P373") or []:
+            value = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return ""
+
+    def _article_files(self, title: str) -> list[dict]:
+        """The pictures an English Wikipedia article uses, read from Commons (local non-free files aren't there)."""
+        data = self._api(WIKI_API, {"action": "query", "prop": "images", "titles": title, "imlimit": 50}, wait=40)
+        names = [i["title"] for p in (data.get("query") or {}).get("pages", {}).values() for i in p.get("images", [])
+                 if re.search(r"\.(jpe?g|png|webp|webm|ogv)$", i.get("title", ""), re.I)]
+        if not names:
+            return []
+        data = self._api(COMMONS_API, {"action": "query", "titles": "|".join(names[:50]), **self._FILE_INFO}, wait=40)
+        return [p for p in (data.get("query") or {}).get("pages", {}).values() if "missing" not in p]
+
+    def _category_files(self, category: str) -> list[dict]:
+        def files_in(cat: str, limit: int) -> list[dict]:
+            data = self._api(COMMONS_API, {"action": "query", "generator": "categorymembers",
+                                           "gcmtitle": f"Category:{cat}", "gcmtype": "file", "gcmlimit": limit,
+                                           **self._FILE_INFO}, wait=40)
+            return list((data.get("query") or {}).get("pages", {}).values())
+
+        pages = files_in(category, 60)
+        if len(pages) < POOL_THIN:
+            data = self._api(COMMONS_API, {"action": "query", "list": "categorymembers", "cmtitle": f"Category:{category}",
+                                           "cmtype": "subcat", "cmlimit": 10}, wait=40)
+            subs = [m["title"].removeprefix("Category:")
+                    for m in (data.get("query") or {}).get("categorymembers", [])]
+            for sub in [c for c in subs if not COMMONS_SKIP.search(c)][:2]:
+                pages += files_in(sub, 30)
+        return pages
+
+    @staticmethod
+    def _meta_text(meta: dict, key: str, limit: int) -> str:
+        raw = str((meta.get(key) or {}).get("value", ""))
+        return " ".join(re.sub(r"<[^>]+>", " ", raw).split())[:limit]
+
+    def _commons_clips(self, videos: list[dict], photos: list[dict], extra: str = "") -> list[Clip]:
+        """Usable files as clips. `extra`: words added to every clip's tags (the machine a pool was gathered for)."""
+        text = self._meta_text
         out = []
         for kind, pages in (("video", videos), ("image", photos)):
             for p in pages:
@@ -345,8 +537,8 @@ class StockFootage:
                         w, h = int(info["thumbwidth"]), int(info.get("thumbheight") or h)
                 if not url:
                     continue
-                tags = ", ".join([title, text(meta, "Categories", 200).replace("|", ", "),
-                                  text(meta, "ImageDescription", 200)])
+                tags = ", ".join(x for x in [extra, title, text(meta, "Categories", 200).replace("|", ", "),
+                                             text(meta, "ImageDescription", 200)] if x)
                 out.append(Clip("commons", str(p.get("pageid")), url, w, h, dur, info.get("descriptionurl", ""),
                                 text(meta, "Artist", 60) or "Wikimedia Commons", tags, kind=kind, license=licence,
                                 size=size))
@@ -389,7 +581,10 @@ class StockFootage:
         vocab = context_vocab(context)
         results: dict[str, list[Clip]] = {}
         rejected: set[str] = set(reject or ())
-        used: set[str] = set(exclude or ()) | rejected
+        # Clips earlier videos showed in the last 2 weeks: skipped, so regular viewers don't see repeats (used
+        # only as a last resort before generic footage)
+        recent = recently_used() - set(exclude or ())
+        used: set[str] = set(exclude or ()) | rejected | recent
 
         # The video's main subject: words that show up in the searches of many shots ("crow" in a
         # crow video). When a search mentions it, the clip must actually show it - otherwise
@@ -414,14 +609,28 @@ class StockFootage:
             needed = {_stem(w) for w in _words(query)} & main_subject
             return needed <= {_stem(w) for w in _words(clip.tags)}
 
+        used_urls: set[str] = set()  # the same file can come back under two keys (article list vs word search)
+
         def fresh(query: str) -> list[Clip]:
             q = query.strip().lower()
             if not q:
                 return []
             if q not in results:  # searches are lazy and cached, so re-checking is free
                 results[q] = self.search(q, orientation, min_side)
-            resting = self.commons_resting()
-            return [c for c in results[q] if c.key not in used and not (resting and c.provider == "commons")]
+            resting = self.commons_files_resting()
+            return [c for c in results[q] if c.key not in used and c.url not in used_urls
+                    and not (resting and c.provider == "commons")]
+
+        def exact_results(name: str) -> None:
+            """A named machine's own pictures (its article and Commons category) first, then the word searches;
+            with enough of its own, Commons isn't word-searched for it at all (saves Wikimedia requests)."""
+            q = name.strip().lower()
+            if q and q not in results:
+                pool = self.subject_pool(name)
+                seen = {c.key for c in pool}
+                found = (self.search(q, orientation, min_side, commons=False) if len(pool) >= POOL_ENOUGH
+                         else self.search(q, orientation, min_side))
+                results[q] = pool + [c for c in found if c.key not in seen]
 
         def long_enough(query: str, seconds: float) -> list[Clip]:
             return [c for c in fresh(query)[:8] if c.duration >= seconds]
@@ -489,17 +698,48 @@ class StockFootage:
             matched (a different random part of it is shown) instead of dropping to weak footage."""
             q = query.strip().lower()
             options = [c for c in results.get(q, []) if c.key in used and c.key not in rejected
-                       and c.kind != "image" and use_count.get(c.key, 0) < 3 and c.duration >= 4 * seconds
-                       and strong(query, c)]
+                       and c.key not in recent and c.kind != "image" and use_count.get(c.key, 0) < 3
+                       and c.duration >= 4 * seconds and strong(query, c)]
             return rng.choice(options) if options else None
+
+        def exact_pick(name: str, seconds: float) -> Clip | None:
+            """The exact machine ("HAL Tejas Mk1A") from Wikimedia Commons or NASA, whose titles name it precisely;
+            a clip only counts if it names the model ("Tejas" and "Mk1A"), not just any jet."""
+            exact_results(name)
+            options = [c for c in fresh(name) if c.provider in ("commons", "nasa") and shows_exact(name, c)]
+            options = [c for c in options if c.kind != "image" and c.duration >= seconds] or options
+            return rng.choice(best(name, options)[:3]) if options else None
+
+        def exact_recent_pick(name: str) -> Clip | None:
+            """A real picture of the named machine that an earlier video showed in the last 2 weeks: better than a
+            weak or look-alike match (a channel that covers BrahMos often runs out of fresh BrahMos pictures)."""
+            exact_results(name)
+            options = [c for c in results.get(name.strip().lower(), []) if c.key in recent and c.key not in rejected
+                       and c.url not in used_urls and use_count.get(c.key, 0) == 0 and shows_exact(name, c)
+                       and not (c.provider == "commons" and self.commons_files_resting())]
+            return rng.choice(options[:4]) if options else None
+
+        def recent_pick(queries: list[str]) -> Clip | None:
+            """Last resort before generic footage: a strong match that an earlier video showed recently."""
+            for query in queries:
+                q = query.strip().lower()
+                fresh(query)  # make sure it was searched
+                options = [c for c in results.get(q, []) if c.key in recent and c.key not in rejected
+                           and use_count.get(c.key, 0) == 0 and strong(query, c)]
+                if options:
+                    return options[0]
+            return None
 
         def assign(todo: list[ShotRequest]) -> None:
             """Pick a clip for each of these shots (they keep None if nothing fits)."""
             for shot in todo:
                 primary, alternatives = shot.queries[0], shot.queries[1:]
                 quality = "strong"
+                # 0) the exact machine the line is about, when the script named one
+                pick = exact_pick(shot.exact, shot.seconds) if shot.exact else None
                 # 1) this shot's own search (shots of a scene take turns between its searches)
-                pick = strong_pick(primary, shot.seconds)
+                if not pick:
+                    pick = strong_pick(primary, shot.seconds)
                 if not pick:
                     pick, quality = subject_pick(primary, shot.seconds), "subject"
                 # 2) the scene's other searches
@@ -514,6 +754,9 @@ class StockFootage:
                     if pick:
                         break
                     pick, quality = reuse_pick(query, shot.seconds), "strong"
+                # 3b) the named machine itself, from a picture an earlier video showed recently
+                if not pick and shot.exact:
+                    pick, quality = exact_recent_pick(shot.exact), "strong"
                 # 4) weaker match on the shot's own queries, but still on-theme
                 if not pick:
                     quality = "weak"
@@ -523,7 +766,10 @@ class StockFootage:
                         if options:
                             pick = rng.choice(best(query, options)[:4])
                             break
-                # 5) generic pillar footage
+                # 5) a strong match an earlier video used recently beats generic footage
+                if not pick:
+                    pick, quality = recent_pick(shot.queries), "strong"
+                # 6) generic pillar footage
                 if not pick:
                     quality = "generic"
                     for query in shot.fallback:
@@ -535,6 +781,7 @@ class StockFootage:
                 shot.subject_expected = bool(mentioned)
                 if pick:
                     used.add(pick.key)
+                    used_urls.add(pick.url)
                     use_count[pick.key] = use_count.get(pick.key, 0) + 1
                     shot.clip = pick
                     shot.quality = quality
@@ -589,14 +836,14 @@ class StockFootage:
             self._fetch(clip.url, tmp)
         else:
             with self._commons_lock:
-                if self.commons_resting():
-                    raise RuntimeError("Wikimedia asked for a pause")
+                if self.commons_files_resting():
+                    raise RuntimeError("Wikimedia asked for a pause in picture downloads")
                 try:
                     self._fetch(clip.url, tmp)
+                    wikimedia.file_ok()
                 except requests.HTTPError as exc:
                     if exc.response is not None and exc.response.status_code == 429:
-                        after = exc.response.headers.get("Retry-After", "")
-                        self._commons_rest(int(after) if after.isdigit() else 0)
+                        wikimedia.pause("files", exc.response.headers.get("Retry-After"))
                     raise
                 finally:
                     time.sleep(1.0)  # gentle: about one file a second

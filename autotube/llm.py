@@ -15,6 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
+from . import variety
 from .anim_spec import ACTIONS, ANIM_RULES, MOODS, PROPS, SETTINGS
 from .utils import TemporaryError, log
 
@@ -24,6 +25,7 @@ from .utils import TemporaryError, log
 class Scene(BaseModel):
     narration: str
     visual_queries: list[str] = []
+    subject: str = ""  # the exact machine, place or animal the line is about ("HAL Tejas Mk1A"), or ""
     chapter: str = ""
     # animated "what if" videos (anim_spec.py): how the scene is drawn
     setting: str = ""
@@ -47,7 +49,11 @@ class VideoScript(BaseModel):
     scenes: list[Scene]
     ranking_title: str = ""  # ranked-list videos: short title shown at the top ("TOP 5 FASTEST JETS")
     hook_text: str = ""  # big on-screen text for the first seconds ("HEAT SHIELD SHREDDED / HOUSTON: FINE")
+    end_question: str = ""  # on screen for the last seconds, to get comments ("Would you land a Rafale on a highway?")
     post_text: str = ""  # a YouTube channel post (Posts tab) announcing the video; link and hashtags are added
+    music_mood: str = ""  # "tense", "epic" or "curious": the background music is picked to match
+    versus_winner: str = ""  # "X vs Y" videos: "first" or "second" (the one the answer favours), else "none"
+    turn_scene: int = -1  # the scene where the story turns (the answer or solution starts); the voice pauses before it
 
     def word_count(self) -> int:
         return sum(len(s.narration.split()) for s in self.scenes)
@@ -75,10 +81,16 @@ SCRIPT_SCHEMA = _obj({
     "thumbnail_text_options": _STR_LIST,
     "ranking_title": _STR,
     "hook_text": _STR,
+    "end_question": _STR,
     "post_text": _STR,
+    "music_mood": {"type": "string", "enum": ["tense", "epic", "curious"]},
+    "versus_winner": {"type": "string", "enum": ["first", "second", "none"]},
+    "turn_scene": {"type": "integer"},
     "scenes": {"type": "array", "items": _obj({
         "narration": _STR,
         "visual_queries": _STR_LIST,
+        "subject": _STR,
+        "callout": _STR,
         "chapter": _STR,
         "rank": {"type": "integer"},
         "rank_label": _STR,
@@ -139,10 +151,80 @@ OUTLIER_RULES = """How every Short should hold attention:
 - Finish with the answer the opening promised. A short comment question is optional; never use fake cliffhangers
   or tell viewers to wait, watch till the end, subscribe or follow."""
 
+# A channel check on 7 Dec 2026 rated the channel "looks mass produced": 22 of 30 titles opened with Why or How, and
+# every script opened with a fact and then repeated the title's question, in one skeleton. So each Short now gets
+# its own title form, opening and story shape, never the same as the last one or two (picked in write_script;
+# see variety.py). The named system and the one mechanism stay in every Short: only the packaging changes.
+TITLE_FORMS = {  # name: (weight, rule)
+    "why_how": (0.4, """a Why or How question about the named subject, answered by the mechanism, e.g. "Why
+  Chandrayaan-3 Landed Near the Moon's South Pole", "How the James Webb Telescope Stays Colder Than Pluto". The
+  question mark is optional. No added promise or second sentence ("The Reason Is Genius")."""),
+    "statement": (0.25, """a plain statement of what the named subject does that sounds impossible, NOT a question
+  and not starting with Why or How, e.g. "Voyager 1 Runs on Less Power Than a Fridge", "A Neutron Star Spins 700
+  Times a Second"."""),
+    "number": (0.2, """built on the one striking real number from the research notes, with the subject named,
+  NOT starting with Why or How, e.g. "A Message to Voyager 1 Takes 23 Hours", "The 1.5 Million km Trip That Keeps
+  Webb in the Dark"."""),
+    "story": (0.15, """a real, documented moment or story from the research notes, NOT a question, e.g. "The Day
+  Chandrayaan-3 Touched the Moon", "The Night ISRO Lost Contact With Vikram"."""),
+}
+OPENINGS = {  # how the first line works
+    "object": """Point at the thing itself with one concrete claim, as if it's on screen: "This telescope is colder
+  than anything on Pluto." """,
+    "scene": """Drop the viewer into one real moment, in the present tense, as it happens: where, what, and what's at
+  stake. Only a moment the research notes support.""",
+    "myth": """Start from what most people believe about it, then say that isn't how it works: "Most people think
+  black holes suck everything in." """,
+    "number": """Lead with the one striking real number, sized against something everyday: "A teaspoon of this star
+  weighs as much as a mountain." """,
+    "person": """Start with a real, named person in the story (a pilot, scientist, engineer, commander) and what they
+  faced, only if the research notes name one; if they don't, open on a real moment instead.""",
+    "question": """Ask one sharp question that names the subject, in different words from the title.""",
+}
+SHAPES = {  # how the story is built around the one mechanism
+    "turn": """Around the middle (40-60% of the way in) comes ONE "wait, HOW?" turn: a short line that flips what the
+  viewer assumed. E.g. Chandrayaan-3's landing: everyone assumes it flew straight down. "It came in sideways."
+  Then: it braked horizontally at 1.7 km/s and only turned upright in the last minutes. Or a black hole: everyone
+  thinks it sucks everything in. "From far away, it pulls no harder than the star it was." Before the turn, every line
+  sets up the puzzle; after it, every line explains the mechanism in concrete steps with real numbers.""",
+    "problem_fix": """Problem, then fix: why this was hard or dangerous, the obvious idea that doesn't work, then the
+  mechanism that solved it and what it made possible. The turn is the moment the fix is revealed, about two-thirds
+  of the way in.""",
+    "myth_reality": """What it looks like it does, then what really happens, step by step, each step a small
+  surprise. The turn is the line that breaks the obvious explanation, early (about a third of the way in).""",
+    "seconds": """One event told in order as it happens (second by second or minute by minute, with the real timings
+  from the research), the mechanism explained as each stage happens. The turn is the stage nobody expects.""",
+    "follow": """Follow one thing through the mechanism from start to end (one radar pulse, one drop of fuel, one
+  command from the sensor to the launcher), so the viewer watches how it works. The turn is where that thing does
+  something unexpected.""",
+}
+
 LONG_FROM_HITS = """
 For this long video, prefer the full story behind one of the channel's recent winning Shorts (listed above, if
 any): the same subject, gone deeper, from a new angle. That isn't a repeat: viewers of that Short see the long
 video linked from it and click through."""
+
+# Picked for about half of the long videos: a ranked countdown reuses the rank badges that already work in Shorts,
+# and "Top 7 ... Ranked" titles get searched for months.
+LONG_COUNTDOWN = """
+Make this long video a ranked countdown with one clear measure: e.g. "Top 7 Indian Missiles Ranked by Speed", "The
+5 Fastest Jets the IAF Has Ever Flown, Ranked", "6 Deadliest Warships of the Indian Navy". 5-7 items counted down
+to #1, mostly Indian hardware (a world record holder can be the #1 for scale), each item with its real number."""
+
+# Picked for about a quarter of the defence and space Shorts: comparisons make people argue in the comments, and
+# comments push reach.
+SHORT_VERSUS = """
+Make this Short a comparison of two specific missions, objects or technologies with one clear question, e.g.
+"Chandrayaan-3 vs Luna-25: Why Did Only One Land?", "Webb vs Hubble: Why Can Only One See the First Galaxies?",
+"Neutron Star vs Black Hole: Which Is Stranger?". Name both in the topic; the answer rests on real numbers; fair and
+respectful, never mocking another country's programme; viewers are asked which they'd pick."""
+
+# Topic picking for Shorts (7 Dec 2026, from the channel review): a named system plus the one mechanism behind it.
+SHORT_TOPIC = """
+For a Short: the topic is a Why/How question about ONE named mission, object or technology ("Why Chandrayaan-3
+landed near the Moon's south pole", "How Webb sees light from the first galaxies"), and the angle names the ONE
+mechanism that answers it, the "wait, HOW?" part (e.g. "it sees infrared, so it must stay colder than -220 °C").
+Skip ideas that are only one fact, a list of facts or a news update with no mechanism to explain."""
 
 RESEARCH_SYSTEM = (
     "You are a meticulous researcher preparing fact-checked notes for a YouTube scriptwriter. "
@@ -611,7 +693,7 @@ class FrameJudgement(BaseModel):
 JUDGE_SCHEMA = _obj({
     "frames": {"type": "array", "items": _obj({
         "index": {"type": "integer"},
-        "fit": {"type": "string", "enum": ["good", "ok", "bad"]},
+        "fit": {"type": "string", "enum": ["good", "ok", "close", "bad"]},
         "reason": _STR,
     })},
     "best_thumbnail": {"type": "integer"},
@@ -648,6 +730,25 @@ class ScriptWriter:
         from .insights import prompt_block
 
         block = prompt_block(self.profile)
+        try:  # the weekly report's lessons: do more of what worked on this channel
+            from .report import lessons_block
+
+            lessons = lessons_block()
+        except Exception:
+            lessons = ""
+        try:  # topics viewers asked for in the comments
+            from .growth import requests_block
+
+            asked = requests_block()
+        except Exception:
+            asked = ""
+        try:  # proven ideas from small channels' breakout videos
+            from .growth import gold_block
+
+            gold = gold_block()
+        except Exception:
+            gold = ""
+        block = "\n\n".join(b for b in (block, lessons, asked, gold) if b)
         return f"\n{block}\n" if block else ""
 
     def judge_frames(self, title: str, topic: str, fmt: str,
@@ -659,13 +760,23 @@ class ScriptWriter:
 Each numbered frame below comes from one shot, cropped exactly as viewers will see it, with the narration
 heard over it. Rate every frame:
 - good: clearly shows what the line or the video is about.
-- ok: generic but believable footage for this video (e.g. open ocean in a submarine video, a rocket launch
-  in a space-mission video, a fighter jet in an air-force video).
+- ok: generic but believable footage of the video's own world (e.g. open ocean in a submarine video, a rocket
+  launch in a space-mission video, a fighter jet in an air-force video, a starfield or telescope in an astronomy
+  video).
 - bad: misleading or unrelated (wrong object, vehicle or place - e.g. a swimming pool for a submarine, the Moon
-  for Venus, a passenger airliner for a missile, a toy or model for the real thing), or it shows prominent on-screen
-  text, captions, logos or watermarks, or a person talking to the camera, or it is blank or a title card, or it
-  looks blurry, out of focus, pixelated or smeared (soft focus on the subject, only a blurred background, the
-  subject cut off by the frame edge). Calm empty sky or space is fine if it is sharp.
+  for Venus, a passenger airliner for a missile, a toy or model for the real thing). Pretty everyday scenery is
+  bad too when the line isn't about it: a forest, lake, beach, sunset over water, city street, flowers or
+  people's daily life over a line about planets, an astronomer's discovery, a missile or a warship - viewers see
+  it as filler and swipe away. Also bad: prominent on-screen text, captions, logos or watermarks, a person
+  talking to the camera, a blank frame or a title card, or a blurry, out-of-focus, pixelated or smeared picture
+  (soft focus on the subject, only a blurred background, the subject cut off by the frame edge). Calm empty sky
+  or space is fine if it is sharp.
+- When a line starts with "[shows: NAME]", that shot should show that exact machine, place or animal. A clearly
+  different model of the same kind is close, not good (an F-16 or a MiG-21 for "HAL Tejas", a Tomahawk for
+  "BrahMos", an American carrier for "INS Vikrant", another truck-mounted rocket launcher for "Pinaka"); viewers
+  who know the subject notice, so it's swapped when something better exists. A different kind of thing is bad
+  (a space rocket or a submarine for a truck-mounted launcher). If you can't tell which model it is, judge it as
+  usual.
 Also give best_thumbnail: the index of the most striking frame that clearly shows the video's main subject
 (use a "good" frame). Return each index exactly once."""]
         for index, line, jpeg in items:
@@ -678,6 +789,9 @@ Also give best_thumbnail: the index of the most striking frame that clearly show
         """A batch of fresh topic ideas tailored to the channel (one AI request)."""
         ch = self.cfg["channel"]
         pillars = "\n".join(f"- {p['name']}: {p['description']}" for p in ch["pillars"])
+        makes_long = any(i.get("format") == "long" for i in (self.cfg.get("autopilot") or {}).get("schedule") or [])
+        formats = ('Mostly Shorts ("short"); at most one in five can be a long video ("long").' if makes_long else
+                   'All Shorts ("short"): long videos are paused for now.')
         prompt = f"""You plan content for the faceless YouTube channel "{ch['name']}".
 Audience: {ch['audience']}
 Tone: {ch['tone']}
@@ -691,10 +805,10 @@ Already covered on the channel (do not repeat or overlap closely):
 
 {WINNING_FORMAT}
 
-Suggest {count} fresh, specific video ideas this audience would click, spread across the pillars. Mostly Shorts
-("short"); at most one in five can be a long video ("long"). Each "topic" is the video's question or problem in a
-few words (e.g. "Why Tejas is built to be unstable"); "angle" is one sentence with the surprising answer or
-takeaway. Prefer well-documented facts and subjects that stock footage can show.
+Suggest {count} fresh, specific video ideas this audience would click, spread across the pillars. {formats}
+Each "topic" is the video's question or problem in a few words (e.g. "Why Tejas is built to be unstable");
+"angle" is one sentence with the surprising answer or takeaway. Prefer well-documented facts and subjects that
+stock footage can show.{SHORT_TOPIC}
 Factual and brand-safe: no misinformation, no inflammatory or partisan takes on wars or conflicts."""
         result, _ = self.backend.json_call([{"role": "user", "content": prompt}], IDEAS_SCHEMA, IdeaList,
                                            system=WRITER_SYSTEM, max_tokens=12000, effort="low")
@@ -704,6 +818,16 @@ Factual and brand-safe: no misinformation, no inflammatory or partisan takes on 
         ch = self.cfg["channel"]
         brief = format_brief(fmt, self.cfg)
         recent = self._covered(recent_topics)
+        import random
+
+        kinds = self.cfg.get("topics") or {}
+        hardware = re.search(r"missile|jet|warship|navy|air force|space|isro|rocket", pillar["name"], re.I)
+        if fmt == "long":
+            shape = LONG_COUNTDOWN if random.random() < float(kinds.get("long_countdown_share", 0.5)) \
+                else LONG_FROM_HITS
+        else:
+            shape = SHORT_VERSUS if hardware and random.random() < float(kinds.get("short_versus_share", 0.25)) \
+                else ""
         prompt = f"""You run content for a faceless YouTube channel called "{ch['name']}".
 
 Content pillar: {pillar['name']}: {pillar['description']}
@@ -717,9 +841,9 @@ Topics the channel already covered (do not repeat them or overlap closely):
 {WINNING_FORMAT}
 
 Pick ONE fresh, specific topic for this pillar that would make the audience stop scrolling and suits the format.
-Prefer topics whose key facts are well established and verifiable, and that ordinary stock footage can illustrate.{LONG_FROM_HITS if fmt == 'long' else ''}
+Prefer topics whose key facts are well established and verifiable, and that ordinary stock footage can illustrate.{shape}
 "topic" is the video's question or problem in a few words (e.g. "Why Tejas is built to be unstable").
-"angle" is one sentence with the surprising answer or takeaway."""
+"angle" is one sentence with the surprising answer or takeaway.{SHORT_TOPIC if fmt == "short" else ""}"""
         idea, _ = self.backend.json_call([{"role": "user", "content": prompt}], TOPIC_SCHEMA, TopicIdea,
                                          system=WRITER_SYSTEM, max_tokens=8000, effort="low")
         return idea
@@ -732,7 +856,9 @@ Angle: {angle}
 Today's date: {today}
 
 Use web search to verify the key facts, numbers and dates, check whether anything changed recently,
-and find one or two surprising details most people don't know.
+and find one or two surprising details most people don't know. Explain the mechanism behind the topic step by
+step: how the thing actually works, in plain words, with the numbers that show it (this is what the video is built
+on).
 
 Reply with concise research notes: bullet points of verified facts (with numbers where useful), each
 ending with its source URL in parentheses. Then a short "Uncertain or disputed" list for anything shaky.
@@ -747,28 +873,68 @@ No intro or outro."""
         schema = ANIM_SCRIPT_SCHEMA if animated else SCRIPT_SCHEMA
         brief = format_brief(fmt, self.cfg, pillar)
         if fmt == "short":
+            # This Short's own packaging (see TITLE_FORMS): never the same title form as the last Short, nor the
+            # same opening or story shape as the last two. Drawn Shorts keep their what-if opening and shape.
+            form = variety.pick("title_form", {k: w for k, (w, _) in TITLE_FORMS.items()}, avoid=1)
+            opening = "" if animated else variety.pick("opening", {k: 1.0 for k in OPENINGS}, avoid=2)
+            shape = "" if animated else variety.pick("shape", {k: 1.0 for k in SHAPES}, avoid=2)
+            log.info("This Short: %s title, %s opening, %s story", form, opening or "what-if", shape or "what-if")
+            try:
+                from . import history
+                recent_titles = [r["title"] for r in history.recent(40) if r.get("title")][:25]
+            except Exception:
+                recent_titles = []
+            avoid_titles = ("\n  Recent titles on this channel: don't start yours with the same first three words as"
+                            " any of these, and don't copy their pattern:\n"
+                            + "\n".join(f"  - {t}" for t in recent_titles[:15])) if recent_titles else ""
+            packaging = (f"""- This video's opening (scene 1): {OPENINGS[opening]}
+- This video's story shape: {SHAPES[shape]}
+""" if not animated else "")
             structure = f"""Format: YouTube Short, vertical, about {brief['seconds']} seconds = about {brief['words']} spoken words in total.
 - 8 to 14 scenes. Each scene's narration is one or two short sentences.
-- Scene 1 is the hook: one line of at most 10 words (under 2 seconds spoken) that asks the video's question or
-  states its problem, creating instant curiosity or tension. Viewers decide to swipe in the first second, so the
-  most surprising concrete detail goes first. No greeting, no "did you know", no "in this video".
+- Scene 1 is the hook: one line of at most 10 words (under 2 seconds spoken), in this video's opening style
+  (below), creating instant curiosity or tension. Viewers decide to swipe in the first second, so the most
+  surprising concrete detail goes first. No greeting, no "did you know", no "in this video".
+- Scene 1 SHOWS the main subject from the very first frame, in action: the jet, the missile, the crow, not a slow
+  scene that builds up to it (footage: its first visual_queries phrase names the subject doing something, e.g.
+  "Rafale takeoff", "BrahMos missile launch", "crow close up"; a drawn scene: the subject's prop or icon is in it).
+  It's the main reason viewers stay past the first second (measured on this channel: 54% stay on the best Shorts,
+  41% on the rest).
 - Every line must earn its place: if a line only adds background, cut it. No slow start, no recap at the end.
 - Scenes 2-4 (seconds 2 to 12) are where this channel loses most viewers (measured: winners keep about 90% there,
   the rest drop to 30-60%). Right after the hook, give the most surprising concrete detail or raise the stakes
   ("Five calves. Buried at night. Legs up."), never background, definitions or history. Each of these lines should
   open a new small question the next line answers.
-- Around the middle, add a twist or a new surprising fact, so viewers don't drift off halfway.
-- Keep momentum: a new fact, twist or image every few seconds, building toward the most surprising point.
+- ONE MECHANISM, NOT ONE FACT. The Short explains how one thing actually works, the mechanism behind the
+  topic's question, instead of piling up facts about the subject, with ONE "wait, HOW?" turn: a short line that
+  flips what the viewer assumed. Where the turn comes and how the story builds to it follows this video's story
+  shape (below). turn_scene is the scene with that turn line. Only one turn: no second twist, no list of unrelated
+  facts.
+{packaging}- Keep momentum: a new detail or image every few seconds, building toward the most surprising point.
 - The last line pays the video off and flows naturally back into the first line, so the Short loops; or it
   asks the viewer one short question that's easy to answer in a comment.
-- The title makes people watch to the end: the question or problem, plus a short promise that the answer comes at
-  the end, e.g. "Why Is Tejas Built to Be Unstable? The Reason Is Genius" or "ISRO Tried This Twice. The Second
-  Time Was Wild". The final scene must deliver exactly that payoff. Never "wait for it", "watch till the end",
-  "don't skip" or "don't click the sound".
+- Title (this replaces the general title rule below for Shorts): name the system or thing exactly as it's known
+  (BrahMos, Tejas, Akashteer, Rudram, INS Vikrant, Chandrayaan-3), with "India's" before it when that helps, in
+  this form: {TITLE_FORMS[form][1]}
+  An "X vs Y" comparison keeps its two names first, whatever the form. All 5 title_options follow this form,
+  each built on a different detail. The final scene must fully pay the title off. Never "wait for it", "watch
+  till the end", "don't skip" or "don't click the sound".{avoid_titles}
 - No calls to action ("subscribe", "follow for more").
+- Loop ending: Shorts replay automatically, and replays count as views. After the final scene delivers the
+  payoff, its last words lead straight back into the first line, so the end flows into the start without a
+  seam. E.g. first line "India lands fighter jets on public highways." and last line "...and that's exactly
+  why" (the video restarts:) "India lands fighter jets on public highways." The last line must still make sense
+  on its own; never end on "watch again" or a cliffhanger the video doesn't answer.
 - "chapter" is an empty string for every scene.
 
 {OUTLIER_RULES}"""
+            try:  # what this channel's own Shorts measured: which openings kept viewers, which lost them
+                from .insights import openings_block
+                measured = openings_block()
+            except Exception:
+                measured = ""
+            if measured:
+                structure += "\n\n" + measured
         else:
             scenes_hint = max(30, brief["words"] // 24)
             structure = f"""Format: long-form video of about {brief['seconds'] // 60} minutes = about {brief['words']} spoken words in total.
@@ -779,10 +945,20 @@ narration in total. Aim for roughly {scenes_hint} scenes.
   use an empty string. The very first scene's chapter is "Intro".
 - Each scene's narration is 1-3 sentences (roughly 15-35 words).
 - Use open loops and smooth transitions; vary the rhythm; add concrete examples, comparisons and mini-stories.
-- Once, right after the first big reveal (about a third of the way in), one short natural sentence inviting
-  viewers to subscribe for more on this subject, e.g. "If India's defence tech is your thing, subscribe: there's a
-  new one every week." Never in the opening minute.
-- End with a short recap and one natural sentence inviting viewers to subscribe."""
+- Don't ask viewers to subscribe anywhere in the narration (a channel check on 7 Dec 2026 flagged the same
+  subscribe line in every script as a mass-production sign; the description already has the link).
+- End on the payoff and one specific question for the comments about this video's subject, in your own words.
+  No recap of what was just said.
+
+Long videos are found through YouTube search, not the Shorts feed, and keep getting found for months. So for
+this video the metadata rules below change like this:
+- title: built on the exact phrase people type into YouTube search, with the subject's name in the first few
+  words: "How Does BrahMos Work?", "Why Is Tejas Built to Be Unstable?", "How India's Agni-5 Hits a Target 5,000
+  km Away". A clear how/why question beats a clever one; still under 70 characters and still honest.
+- description: 4-6 sentences. The first sentence contains the main search phrase word for word (e.g. "How does
+  BrahMos work?") and says what the video answers. Then work in 3-5 related things people also search for,
+  naturally (other names, the numbers, comparisons such as "BrahMos vs Tomahawk"). Still no hashtags or links.
+- tags: start with the exact search phrases (the main one first), then the broad ones."""
 
         if animated:
             structure += "\n\n" + ANIM_RULES
@@ -808,8 +984,8 @@ Writing rules:
   ones, ask the viewer a question now and then, and end each line on its most important word. Use commas where a
   narrator would naturally pause.
 - Sound like a person who knows this subject, not like an AI. Viewers swipe away the moment a video "sounds AI":
-  - The first line is a concrete, specific hook: a number, a striking fact, or the question itself ("In 1986, a
-    Soviet sub surfaced with a hole in its side."). Never open with "Imagine...", "Did you know...", "Have you
+  - The first line is a concrete, specific hook (a Short: in its opening style above), e.g. "In 1986, a Soviet
+    sub surfaced with a hole in its side." Never open with "Imagine...", "Did you know...", "Have you
     ever wondered...", "In a world where...", "Picture this", "Welcome back" or "In this video".
   - Never use these AI tells: delve, testament, tapestry, game-changer, unleash, unveil, embark, realm,
     captivating, fascinating, remarkable, intricate, meticulous, pivotal, groundbreaking, revolutionary, cutting-edge,
@@ -828,6 +1004,14 @@ Writing rules:
   real footage and photos of it. The other phrases are generic stock footage ("fighter jet takeoff", "warship sea",
   "octopus underwater", "city night timelapse"). No logos, politicians, celebrities, on-screen text or abstract
   ideas.
+- subject: when the line is about one specific aircraft, missile, ship, submarine, rocket, spacecraft, vehicle,
+  place or animal, its exact name with the variant if the line names one ("HAL Tejas Mk1A", "BrahMos-ER", "INS
+  Arihant", "Antonov An-225"); viewers notice when a different jet or missile is shown. "" when the line isn't
+  about one specific thing.
+- callout: the one key number of the line, shown big on screen as the narrator says it: the number with its
+  unit in capitals, 1-3 words ("MACH 2.8", "45,000 TONNES", "290 KM", "3X FASTER", "-40°C"). The number must be
+  in that scene's narration. Only for numbers that make the point hit harder; at most one scene in three; never
+  in scene 1; "" everywhere else. (Animated videos: follow the animated rules above instead.)
 - Ranked lists: if the video counts down a ranked list ("top 5", "deadliest", "ranked by"), set ranking_title
   to a short on-screen title of 2-6 words (e.g. "TOP 5 FASTEST FIGHTER JETS"). On the first scene of each item,
   set rank to its place in the countdown (count down: 5, 4, 3, 2, 1) and rank_label to the item's short name
@@ -843,15 +1027,21 @@ Metadata rules:
   example: "I spent 50 hours in ketchup" beats "I spent 50 hours in my front yard" for the same effort).
   Idea, title and thumbnail decide most of a video's views, so take the most care here.
 - title: under 70 characters. Either the question itself ("Why Is India's Tejas Built to Be Unstable?") or a
-  dramatic problem ("The Mars Rover That May Have to Rip Off Its Own Wheels"). Never use "Explained",
+  dramatic problem ("The Mars Rover That May Have to Rip Off Its Own Wheels"). (A Short follows the Short title
+  rule above: always a Why/How question about one named system.) Never use "Explained",
   "Everything about", "All you need to know" or news-headline wording ("signs deal", "successful test",
   "just launched"). A ranked countdown may keep its ranking, ideally with stakes ("Which Indian Missile Is
   Fastest? Top 5 Ranked"). Honest: the video must pay the title off, with no absolute claims the facts don't
   back up ("Why Pralay Is So Hard to Intercept", not "Why Nothing Can Stop Pralay"). No hashtags or emojis.
-- hook_text: the big text on screen for the first two seconds: 2-7 words, in capitals, that state the tension.
-  Optionally a second line after " / " that twists it, e.g. "HEAT SHIELD SHREDDED / HOUSTON: FINE" or
-  "BUILT TO BE UNSTABLE". It must be literally true (tension, not hype: "HARD TO INTERCEPT / BY DESIGN", not
-  "UNSTOPPABLE"). Different from the title; no emojis.
+- hook_text: the big text on screen for the first two seconds: 2-7 words, in capitals, that NAME the subject and
+  state the tension, so a viewer knows what this is in one glance. Optionally a second line after " / " that
+  twists it, e.g. "RAFALE ON A HIGHWAY / ON PURPOSE", "TEJAS: BUILT UNSTABLE" or "CROWS NEVER FORGET / A FACE".
+  It must be literally true (tension, not hype: "BRAHMOS: HARD TO INTERCEPT", not "UNSTOPPABLE"). Different from
+  the title; no emojis.
+- end_question: one specific question shown big on screen during the last seconds, to get viewers commenting:
+  4-10 words about this video's subject, easy to answer with a word or an opinion, e.g. "Would you land a Rafale
+  on a highway?", "Which missile would you pick: BrahMos or Pralay?". Never "like and subscribe", "comment below"
+  or a question about the channel. It also becomes the channel's first comment under the video.
 - description: 2-3 sentences summarising the video for search; no hashtags or links.
 - tags: 10-15 search tags, mixing broad and specific.
 - hashtags: 3 hashtags without the "#" sign.
@@ -860,6 +1050,14 @@ Metadata rules:
 - thumbnail_text: 2-4 punchy words for the thumbnail that NAME the subject, so the cover alone says what the video
   is about, e.g. "BRAHMOS: HARD TO STOP", "PRALAY DODGES RADAR", "CROWS NEVER FORGET". Literally true, like the
   hook. The last word or two are highlighted, so put the strongest word last.
+- music_mood: the background music that fits the story: "tense" (danger, stealth, a close call, hard to stop),
+  "epic" (power, records, launches, national pride) or "curious" (a puzzle, nature, everyday science).
+- versus_winner: only when the title compares two things ("BrahMos vs Tomahawk: ..."): "first" or "second" for
+  the one the video's answer clearly favours (first = named first in the title); "none" for a tie, an answer that
+  depends, or any video that isn't an "X vs Y" comparison. The thumbnail ticks the winner.
+- turn_scene: the number of the scene (counting from 0) where the story turns: the first line of the answer,
+  solution or reveal ("India just solved this...", "Here's the trick..."). The narrator takes a breath before it.
+  Never 0 or 1; -1 if there's no clear turn.
 - post_text: a post for the channel's Posts tab that tells subscribers about this video: 2-3 short lines, under
   280 characters. Open with the video's question or its most surprising true fact, tease the answer without
   giving it away, and end with a question that invites comments. Plain text, at most one emoji, no hashtags,
@@ -886,7 +1084,60 @@ Metadata rules:
                 schema, VideoScript, system=WRITER_SYSTEM, max_tokens=32000)
             if abs(revised.word_count() - target) < abs(words - target):
                 script = revised
-        return clean_script(script, pillar)
+        script = clean_script(script, pillar)
+        if fmt == "short":
+            script.title = vary_title(script.title, script.title_options, form, recent_titles)
+        return script
+
+
+def _versus(title: str) -> bool:
+    return bool(re.search(r"\bvs\.?\b|\bversus\b", title.lower()))
+
+
+def _asks_why_how(title: str) -> bool:
+    """A Why/How question title, or an "X vs Y" comparison (which asks its question after the names)."""
+    t = title.strip().lower()
+    return t.startswith(("why ", "how ")) or _versus(t)
+
+
+def _opening_words(title: str) -> str:
+    """The first three words, for spotting titles that all start alike ("how did india", "why does india")."""
+    return " ".join(re.sub(r"[^\w\s'-]", " ", title.lower()).split()[:3])
+
+
+def _fits_form(title: str, form: str) -> bool:
+    if _versus(title):
+        return True  # a comparison keeps its "X vs Y" title whatever the form
+    if title.strip().lower().startswith("what if"):
+        return False  # a hypothetical names no real system (channel review, 7 Dec 2026)
+    if form == "why_how":
+        return _asks_why_how(title)
+    if title.strip().lower().startswith(("why ", "how ")):
+        return False
+    return bool(re.search(r"\d", title)) if form == "number" else True
+
+
+def vary_title(title: str, options: list[str] | None, form: str, recent_titles: list[str] | None = None) -> str:
+    """A Short's title in this video's title form (TITLE_FORMS) that doesn't start like a recent title (channel
+    check, 7 Dec 2026: 22 of 30 titles opened with Why or How, often "How Did India" / "Why Does India"). The
+    writer's pick if it fits; else the first of its other options that does; else the best compromise. An added
+    second sentence after a question ("Why Is Tejas Unstable? The Reason Is Genius") is cut."""
+    picks: list[str] = []
+    for p in [title] + list(options or []):
+        p = " ".join(str(p or "").split())
+        if p and p not in picks:
+            picks.append(p)
+    if not picks:
+        return title
+    used = {_opening_words(t) for t in recent_titles or [] if t}
+    fresh = [p for p in picks if _opening_words(p) not in used]
+    real = [p for p in picks if not p.lower().startswith("what if")]  # titles that name a real thing
+    best = (next((p for p in fresh if _fits_form(p, form)), None) or next((p for p in picks if _fits_form(p, form)), None)
+            or next((p for p in fresh if p in real), None) or (real or picks)[0])
+    if best != picks[0]:
+        log.info("Short title changed to fit the %s form and differ from recent titles: %r -> %r", form, title, best)
+    m = re.match(r"(.+?\?)\s+\S.*$", best)  # "Question? Promise." -> "Question?"
+    return m.group(1) if m and not _versus(best) else best
 
 
 def clean_hook(text: str) -> str:
@@ -932,6 +1183,7 @@ def clean_script(script: VideoScript, pillar: dict | None = None) -> VideoScript
         rank = scene.rank if 0 < scene.rank <= 20 and scene.rank != last_rank else 0  # one badge per item
         last_rank = rank or last_rank
         scenes.append(Scene(narration=text, visual_queries=queries, chapter=(scene.chapter or "").strip(),
+                            subject=" ".join(str(scene.subject or "").split())[:48],
                             rank=rank, rank_label=" ".join(scene.rank_label.split())[:28] if rank else "",
                             setting=scene.setting if scene.setting in SETTINGS else "",
                             action=scene.action if scene.action in ACTIONS else "",
@@ -952,7 +1204,24 @@ def clean_script(script: VideoScript, pillar: dict | None = None) -> VideoScript
     script.hashtags = [h.lstrip("#").replace(" ", "") for h in script.hashtags if h.strip()][:5]
     script.tags = [t.strip() for t in script.tags if t.strip()]
     script.post_text = clean_post(script.post_text)
+    script.end_question = clean_end_question(script.end_question)
+    mood = (script.music_mood or "").strip().lower()
+    script.music_mood = mood if mood in ("tense", "epic", "curious") else ""
+    winner = (script.versus_winner or "").strip().lower()
+    script.versus_winner = winner if winner in ("first", "second") else ""
+    turn = script.turn_scene if isinstance(script.turn_scene, int) else -1
+    script.turn_scene = turn if 2 <= turn < len(script.scenes) else -1
     return script
+
+
+def clean_end_question(text: str) -> str:
+    """One question of at most 12 words, no links, hashtags, emojis or "subscribe/like" lines ("" if none fits)."""
+    text = " ".join(re.sub(r"https?://\S+|#\w+|[^\w\s'’:,?!&%-]", " ", str(text or "")).split())
+    if not text or re.search(r"\b(subscribe|like this|comment below|follow)\b", text, re.I):
+        return ""
+    words = text.split()[:12]
+    text = " ".join(words).rstrip(",:;-")
+    return text if text.endswith("?") else (text.rstrip(".!") + "?" if len(words) >= 3 else "")
 
 
 def clean_post(text: str) -> str:
