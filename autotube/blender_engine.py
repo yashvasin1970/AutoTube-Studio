@@ -31,17 +31,67 @@ ENGINES = ("2d", "blender")
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 
+# speed presets: what `blender.speed` sets unless the setting is given on its own
+PRESETS = {
+    "draft":    {"render_engine": "workbench", "samples": 4, "scale": 0.5, "on_twos": True},   # a quick look
+    "balanced": {"render_engine": "eevee", "samples": 16, "scale": 1.0, "on_twos": False},  # the default
+    "best":     {"render_engine": "eevee", "samples": 48, "scale": 1.0, "on_twos": False},
+}
+
+
 def settings(cfg: dict | None) -> dict:
     b = dict((cfg or {}).get("blender") or {})
+    preset = PRESETS.get(str(b.get("speed") or "balanced").lower(), PRESETS["balanced"])
+
+    def get(key):
+        v = b.get(key)
+        return preset[key] if v is None or v == "" else v
+
     return {
         "path": str(b.get("path") or "").strip().strip('"'),
-        "render_engine": str(b.get("render_engine") or "eevee").lower(),
-        "samples": int(b.get("samples") or 16),
-        "scale": max(0.25, min(1.0, float(b.get("scale") or 1.0))),
+        "speed": str(b.get("speed") or "balanced").lower(),
+        "render_engine": str(get("render_engine")).lower(),
+        "samples": int(get("samples")),
+        "scale": max(0.25, min(1.0, float(get("scale")))),
+        "on_twos": bool(get("on_twos")),
+        "gpu": bool(b.get("gpu", True)),
         "parallel": max(1, int(b.get("parallel") or 1)),
         "timeout_per_scene": int(b.get("timeout_per_scene") or 900),
         "fallback_to_2d": bool(b.get("fallback_to_2d", True)),
+        "cache": bool(b.get("cache", True)),
+        "cache_days": int(b.get("cache_days") or 14),
     }
+
+
+def _cache_dir() -> Path:
+    from .utils import data_home
+
+    return data_home() / "cache" / "blender"
+
+
+def cache_key(spec: dict, w: int, h: int) -> str:
+    """Same scene, length, size and settings, drawn by the same version of blender_scene.py: the same video."""
+    import hashlib
+
+    body = {k: v for k, v in spec.items() if k not in ("out_dir", "font")}
+    body.update(out_w=w, out_h=h, script=hashlib.sha1(SCENE_SCRIPT.read_bytes()).hexdigest())
+    return hashlib.sha1(json.dumps(body, sort_keys=True).encode()).hexdigest()[:20]
+
+
+def prune_cache(days: int = 14) -> int:
+    """Delete cached 3D scenes not used for `days` days. Returns how many were removed."""
+    d, removed = _cache_dir(), 0
+    if not d.is_dir():
+        return 0
+    cutoff = time.time() - days * 86400
+    for f in d.glob("*.mp4"):
+        try:
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+                removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 def find_blender(cfg: dict | None = None) -> str | None:
@@ -127,9 +177,19 @@ def render_scene(exe: str, scene: dict, frames: int, out: Path, w: int, h: int, 
     frames_dir = work / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     rw, rh = max(2, int(w * s["scale"]) // 2 * 2), max(2, int(h * s["scale"]) // 2 * 2)
+    step = 2 if s["on_twos"] else 1  # "on twos": every other frame is rendered and shown twice (cartoon style)
+    fade = int(scene.get("_fade") or 0)
     spec = {"scene": {k: v for k, v in scene.items() if not k.startswith("_")}, "frames": frames, "fps": FPS,
             "width": rw, "height": rh, "seed": seed, "index": index, "out_dir": str(frames_dir),
-            "engine": s["render_engine"], "samples": s["samples"], "font": _font()}
+            "engine": s["render_engine"], "samples": s["samples"], "font": _font(), "frame_step": step,
+            "gpu": s["gpu"], "fade": fade}
+    key = cache_key(spec, w, h) if s["cache"] else ""
+    cached = _cache_dir() / f"{key}.mp4" if key else None
+    if cached and cached.is_file():
+        shutil.copyfile(cached, out)
+        os.utime(cached)  # recently used: kept by prune_cache
+        log.info("Blender scene %d: reused from the cache", index)
+        return out
     spec_path = work / "spec.json"
     spec_path.write_text(json.dumps(spec, indent=1), encoding="utf-8")
     t0 = time.time()
@@ -140,19 +200,29 @@ def render_scene(exe: str, scene: dict, frames: int, out: Path, w: int, h: int, 
         tail = "\n".join((proc.stdout + "\n" + proc.stderr).strip().splitlines()[-8:])
         raise RuntimeError(f"Blender couldn't render scene {index} (exit {proc.returncode}, "
                            f"{len(pngs)} of {frames} frames):\n{tail}")
-    if len(pngs) < frames:
-        log.warning("Blender rendered %d of %d frames for scene %d; holding the last one", len(pngs), frames, index)
-    fade = int(scene.get("_fade") or 0)
-    vf = [f"scale={w}:{h}:flags=lanczos", "setsar=1", f"tpad=stop_mode=clone:stop={max(0, frames - len(pngs))}"]
+    expected = (frames + step - 1) // step
+    if len(pngs) < expected:
+        log.warning("Blender rendered %d of %d frames for scene %d; holding the last one", len(pngs), expected, index)
+    for i, png in enumerate(pngs, 1):  # numbered 1, 2, 3... (on twos Blender writes 1, 3, 5...)
+        png.rename(frames_dir / f"seq_{i:04d}.png")
+    # read at FPS/step, so on twos each rendered frame is held for two video frames
+    vf = [f"fps={FPS}", f"scale={w}:{h}:flags=lanczos", "setsar=1",
+          f"tpad=stop_mode=clone:stop={max(0, frames - len(pngs) * step)}"]
     if fade:
         vf.append(f"fade=t=in:st=0:n={fade}:color=0x08080e")
-    cmd = [find_tool("ffmpeg"), "-v", "error", "-y", "-framerate", str(FPS), "-start_number", "1",
-           "-i", str(frames_dir / "frame_%04d.png"), "-vf", ",".join(vf), "-frames:v", str(frames),
+    cmd = [find_tool("ffmpeg"), "-v", "error", "-y", "-framerate", f"{FPS}/{step}", "-start_number", "1",
+           "-i", str(frames_dir / "seq_%04d.png"), "-vf", ",".join(vf), "-frames:v", str(frames),
            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p", "-r", str(FPS), str(out)]
     enc = subprocess.run(cmd, capture_output=True, text=True, creationflags=_NO_WINDOW)
     if enc.returncode != 0 or not out.exists():
         raise RuntimeError(f"FFmpeg couldn't encode Blender scene {index}: {enc.stderr.strip()[-300:]}")
     shutil.rmtree(frames_dir, ignore_errors=True)  # PNG frames are large: keep only the mp4 (and the spec)
+    if cached:
+        try:
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(out, cached)
+        except OSError as exc:
+            log.debug("Couldn't cache Blender scene %d: %s", index, exc)
     log.info("Blender scene %d: %d frames in %.0f s", index, frames, time.time() - t0)
     return out
 
@@ -176,8 +246,9 @@ def render_scenes(scenes: list[dict], spans: list[tuple[float, float]], workdir:
         return (animate.render_scenes(scenes, spans, workdir, w, h, seed, on_progress=on_progress),
                 {"engine": "2d", "blender": 0, "fallback": len(scenes), "reason": exe})
 
-    log.info("Rendering %d scenes in 3D with %s (%s, %d samples, %d%% size)", len(scenes), exe,
-             s["render_engine"], s["samples"], round(s["scale"] * 100))
+    log.info("Rendering %d scenes in 3D with %s (%s speed: %s, %d samples, %d%% size%s)", len(scenes), exe,
+             s["speed"], s["render_engine"], s["samples"], round(s["scale"] * 100),
+             ", on twos" if s["on_twos"] else "")
     done, report = [0], {"engine": "blender", "blender": 0, "fallback": 0, "reason": ""}
     bg_cache: dict = {}
 

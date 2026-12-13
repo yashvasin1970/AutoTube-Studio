@@ -88,7 +88,36 @@ def test_scene_spec_written_for_blender(tmp_path, monkeypatch):
     monkeypatch.setattr(be.subprocess, "run", fake_run)
     sc = dict(SCENES[0], _fade=4)
     with pytest.raises(RuntimeError):
-        be.render_scene("/x/blender", sc, 12, tmp_path / "s.mp4", 1080, 1920, 3, 0, be.settings({"blender": {"scale": 0.5}}))
+        be.render_scene("/x/blender", sc, 12, tmp_path / "s.mp4", 1080, 1920, 3, 0,
+                        be.settings({"blender": {"scale": 0.5, "cache": False}}))
     spec = captured["spec"]
     assert spec["frames"] == 12 and (spec["width"], spec["height"]) == (540, 960)
     assert "_fade" not in spec["scene"] and spec["scene"]["callout"] == "+14 DAYS"
+    assert spec["fade"] == 4 and spec["frame_step"] == 1
+
+
+def test_speed_presets():
+    assert be.settings({"blender": {"speed": "draft"}})["on_twos"] is True
+    assert be.settings({"blender": {"speed": "draft", "on_twos": False}})["on_twos"] is False
+    assert be.settings({"blender": {"speed": "nonsense"}})["render_engine"] == "eevee"
+
+
+def test_cache_reuses_identical_scene(tmp_path, monkeypatch):
+    monkeypatch.setattr(be, "_cache_dir", lambda: tmp_path / "cache")
+    s = be.settings({})
+    sc = dict(SCENES[0])
+    spec = {"scene": sc, "frames": 12, "fps": 30, "width": 1080, "height": 1920, "seed": 3, "index": 0,
+            "out_dir": "x", "engine": s["render_engine"], "samples": s["samples"], "font": None, "frame_step": 1,
+            "gpu": True, "fade": 0}
+    key = be.cache_key(spec, 1080, 1920)
+    assert key == be.cache_key(dict(spec, out_dir="elsewhere"), 1080, 1920)   # where it renders doesn't matter
+    assert key != be.cache_key(dict(spec, frames=13), 1080, 1920)            # its length does
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / f"{key}.mp4").write_bytes(b"video")
+
+    def no_blender(*a, **k):
+        raise AssertionError("Blender should not run for a cached scene")
+
+    monkeypatch.setattr(be.subprocess, "run", no_blender)
+    out = be.render_scene("/x/blender", sc, 12, tmp_path / "s.mp4", 1080, 1920, 3, 0, s)
+    assert out.read_bytes() == b"video"

@@ -1355,11 +1355,17 @@ class Pipeline:
                      ", ".join(f"#{r['id']}" for r in stale))
         return len(stale)
 
+    def housekeeping(self) -> dict:
+        """Blender's cache and stray frames, old logs, and the cache size cap (housekeeping.py)."""
+        from . import housekeeping
+
+        return housekeeping.run(self.cfg)
+
     def maintenance(self) -> None:
         """Run before scheduled jobs: tidy up cut-off videos, catch up on failed uploads, free disk space."""
         for task in (self.mark_interrupted, self.retry_failed_uploads, self.schedule_drafts, self.post_first_comments,
                      self.fill_playlists, insights.learn_openings, self.post_reels, self.cleanup_old_videos,
-                     self.cleanup_work, prune_cache, transfer.backup):
+                     self.cleanup_work, prune_cache, self.housekeeping, transfer.backup):
             try:
                 task()
             except Exception as exc:

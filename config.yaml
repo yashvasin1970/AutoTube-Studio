@@ -162,9 +162,14 @@ quality:
 # music as usual. If Blender is missing or a scene fails, that scene is drawn by the 2D engine instead.
 blender:
   path: ""                       # blender.exe; empty = found automatically (PATH, then C:\Program Files\Blender Foundation)
-  render_engine: eevee           # eevee = fast, needs a graphics card | cycles = slower, works on any CPU | workbench = quickest, flat
-  samples: 16                    # quality per frame (eevee 16-32 is plenty; cycles 32-64 with denoising)
-  scale: 1.0                     # render at this fraction of the video size and upscale (0.5 = about 4x faster)
+  speed: balanced                # draft = quick preview (flat look, half size, on twos) | balanced | best (more samples)
+  # The four below override the speed preset one by one; leave them out to use the preset's own values.
+  # render_engine: eevee         # eevee = fast, needs a graphics card | cycles = slower, any PC | workbench = flat
+  # samples: 16                  # quality per frame (eevee 16-32 is plenty; cycles 32-64 with denoising)
+  # scale: 1.0                   # render at this fraction of the video size and upscale (0.5 = about 4x faster)
+  # on_twos: false               # true = render every other frame, each shown twice: half the time, cartoon motion
+  gpu: true                      # cycles uses the graphics card when there is one (OptiX, CUDA, HIP, Metal)
+  cache: true                    # a scene rendered before with the same settings is reused instantly (retries)
   parallel: 1                    # scenes rendered at the same time (1 with a single graphics card)
   timeout_per_scene: 900         # seconds before a scene is given up on (and drawn in 2D)
   fallback_to_2d: true           # false = a Blender failure fails the video instead
@@ -328,6 +333,12 @@ output:
   keep_work_files: false         # true keeps per-shot clips and audio for debugging
   desktop_folder: "AutoTube Videos"   # finished videos are saved in this Desktop folder ("" = off)
   delete_uploaded_after_days: 3  # delete local video files once they've been on YouTube this long (0 = never)
+
+cleanup:                         # freeing disk space by itself before each scheduled job (housekeeping.py)
+  max_cache_gb: 15               # footage, voice and 3D-scene caches together; over this, the least used go first
+  blender_cache_days: 14         # a rendered 3D scene not reused for this long is deleted
+  log_days: 30                   # job logs older than this are deleted
+  stray_frames_hours: 1          # PNG frames left by a 3D render that crashed are deleted after this long
 
 # The AutoTube phone app (Android): see the live progress, the videos and Coming up on your phone, even when the
 # PC is off, and add topics, pause or upload from there. Build it with `autotube phone-app` (needs the Android SDK

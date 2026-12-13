@@ -766,12 +766,35 @@ def _fcurves(ob):
     return out
 
 
+def _use_gpu(cy) -> None:
+    """Cycles on the graphics card when there is one (OptiX > CUDA > HIP > Metal > oneAPI), else the CPU."""
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+    except Exception:
+        return
+    for kind in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
+        try:
+            prefs.compute_device_type = kind
+            prefs.get_devices()
+            gpus = [d for d in prefs.devices if d.type == kind]
+        except Exception:
+            continue
+        if gpus:
+            for d in prefs.devices:
+                d.use = d.type == kind
+            cy.device = "GPU"
+            print(f"AutoTube: Cycles on {kind}: {', '.join(d.name for d in gpus)}")
+            return
+    print("AutoTube: no graphics card for Cycles; rendering on the CPU")
+
+
 def set_render(spec: dict) -> None:
     scene = bpy.context.scene
     scene.render.resolution_x, scene.render.resolution_y = int(spec["width"]), int(spec["height"])
     scene.render.resolution_percentage = 100
     scene.render.fps = int(spec["fps"])
     scene.frame_start, scene.frame_end = 1, int(spec["frames"])
+    scene.frame_step = max(1, int(spec.get("frame_step") or 1))  # 2 = "on twos": half the frames to render
     engine = str(spec.get("engine") or "eevee").lower()
     names = {"eevee": ["BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"], "workbench": ["BLENDER_WORKBENCH"],
              "cycles": ["CYCLES"]}.get(engine, ["BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"])
@@ -792,11 +815,17 @@ def set_render(spec: dict) -> None:
                 except Exception:
                     pass
     elif scene.render.engine == "CYCLES":
-        scene.cycles.samples = samples
-        try:
-            scene.cycles.use_denoising = True
-        except Exception:
-            pass
+        cy = scene.cycles
+        cy.samples = samples
+        for attr, val in (("use_denoising", True), ("use_adaptive_sampling", True), ("adaptive_threshold", 0.05),
+                          ("max_bounces", 4), ("diffuse_bounces", 2), ("glossy_bounces", 2),
+                          ("transmission_bounces", 2), ("transparent_max_bounces", 4)):
+            try:
+                setattr(cy, attr, val)  # cartoon sets need few light bounces: much quicker, same look
+            except Exception:
+                pass
+        if spec.get("gpu", True):
+            _use_gpu(cy)
     else:  # Workbench: flat-lit but fast, with the materials' own colours
         sh = scene.display.shading
         sh.light, sh.color_type = "STUDIO", "MATERIAL"
