@@ -84,3 +84,16 @@ def test_pick_best():
     wrong = {"scores": [{"hook": 10, "clarity": 10, "payoff": 10, "accuracy": 2, "reason": ""},
                         {"hook": 7, "clarity": 7, "payoff": 7, "accuracy": 9, "reason": ""}]}
     assert sc.pick_best(FakeWriter(wrong), drafts, "", "t")[0] == 1
+
+
+def test_repeat_check_sees_past_topics_not_only_titles(tmp_path, monkeypatch):
+    from autotube import history
+
+    monkeypatch.setattr(history, "DB_PATH", tmp_path / "history.db")
+    history.init()
+    history.add(created_at="2026-12-01T09:00:00", format="short", topic="Why octopuses have three hearts",
+                title="Three Hearts", status="uploaded")
+    history.add(created_at="2026-12-02T09:00:00", format="short", topic="A failed one", status="failed")
+    past = history.past_subjects()
+    assert past == ["Why octopuses have three hearts", "Three Hearts"]
+    assert sc.find_repeat("Why octopuses have three hearts (the heart that stops when it swims)", past, 0.6)
