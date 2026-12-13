@@ -154,3 +154,17 @@ def test_render_still_without_blender_raises(tmp_path):
     with pytest.raises(RuntimeError):
         be.render_still(dict(SCENES[0]), 40, tmp_path / "t.png", 1080, 1920, 3, 0,
                         {"blender": {"path": str(tmp_path / "nope")}})
+
+
+def test_version_reads_blender_banner(tmp_path, monkeypatch):
+    fake = tmp_path / "blender"
+    fake.write_text("")
+    monkeypatch.setattr(be, "find_blender", lambda cfg=None: str(fake))
+
+    class Out:
+        stdout = "Read prefs: x\nBlender 5.3.1\n\tbuild date: 2026-11-20\n"
+
+    monkeypatch.setattr(be.subprocess, "run", lambda cmd, **kw: Out())
+    assert be.version({}) == "Blender 5.3.1"
+    monkeypatch.setattr(be, "find_blender", lambda cfg=None: None)
+    assert be.version({}) is None
