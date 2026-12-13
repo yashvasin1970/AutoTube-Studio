@@ -124,80 +124,68 @@ WRITER_SYSTEM = (
     "and facts that are actually true."
 )
 
-# What breaks out for small faceless channels in this niche (YouTube research, November 2026): Shorts built
-# around ONE surprising question or problem, with question or problem titles. News recaps and "X Explained"
-# titles did worst.
-WINNING_FORMAT = """What gets views in this niche (from research on what breaks out for small faceless channels):
-- Build the whole video around ONE specific, surprising question or problem, not an overview or a news recap.
-  Examples that went viral: "Why is India's Tejas built to be unstable?", "How did Atlantis survive a shredded
-  heat shield?", "The Mars Rover That May Have to Rip Off Its Own Wheels", "Why the Indian Navy Is So Feared".
-- This channel's own numbers (review of the last 90 days, 7 Dec 2026): the Shorts that won were Why/How questions
-  about ONE named system: "Why India Lands Fighter Jets on Public Highways" (31,773 views, the best by far) and
-  Why/How questions about BrahMos, Tejas and Akashteer. The average Short got 283 views. So pick a named system
-  (a missile, jet, ship, rocket, radar, mission) and the ONE mechanism behind it: how it actually works, the part
-  that makes a viewer think "wait, HOW?". Not one fact about it, and not a list of facts.
-- But the packaging must not repeat: a channel check (7 Dec 2026) rated the channel "looks mass produced" because
-  22 of 30 titles opened with Why or How and every script used one skeleton. Keep the named system and the
-  mechanism; vary the title's wording, the opening and the shape of the story from video to video.
-- If the topic is news (a test, a deal, a launch), find the surprising question inside it: what makes it hard,
-  dangerous, record-breaking or strange. Use the news facts as the evidence, not as the headline.
-- On this channel, India's missiles, warships and space programme (DRDO, Indian Navy, ISRO, Indian space
-  startups) and universal why/how questions anyone would ask (why crows pass grudges, how CAPTCHAs spot bots,
-  why a message to Voyager takes 48 hours) get the most views. Updates about other countries' space hardware
-  (a NASA probe manoeuvre, a SpaceX catch, a Chinese or US rocket plan) get almost none, so cover one only as a
-  wonder question an ordinary viewer would ask.
-- Curiosity, not exaggeration: the question is real and the answer is true. Never claim more than the facts
-  support ("unstoppable", "impossible to track", "invincible", "can't be stopped" only if literally true)."""
+# The channel's repeatable format: one specific science/space question, one clear answer, evidence, and a payoff.
+WINNING_FORMAT = """Use the same recognizable storytelling format across all three Space + Science pillars:
+- Build each video around ONE specific question a curious viewer would genuinely ask. Avoid broad overviews,
+  generic "X explained" titles and routine news recaps.
+- Open with the most surprising verified detail or the exact question. Name the subject immediately; no greeting,
+  generic "did you know", or vague claims.
+- Turn launches and announcements into questions about the engineering, science, risk, record or consequence.
+  The news itself is context, not the whole story.
+- Keep ISRO and Indian space achievements in the mix, alongside NASA, ESA and other missions when the science
+  or story is genuinely compelling. Do not reject a topic just because it concerns another country's mission.
+- Explain unfamiliar science with plain language and a useful everyday comparison. Define technical terms only
+  when the viewer needs them to understand the answer.
+- Separate established facts from hypotheses, estimates and unanswered questions. Never present speculation as
+  fact, invent numbers, exaggerate danger, or promise certainty scientists do not have.
+- Prefer stories with reliable primary sources and visuals that can genuinely illustrate the narration."""
 
-# Learned on 25 Nov 2026 from the transcripts of breakout Shorts in this niche (vidIQ outliers: "This Missile Is
-# Faster Than a Bullet" 8.9x its channel's usual views, "Why India Launched Its Own Space Atomic Clock" 76x, a Hindi
-# Astra explainer 3.3x), following the "study what already works" method.
-OUTLIER_RULES = """How the breakout Shorts in this niche are written (follow these):
-- The first line is concrete and names the subject, in this video's opening style (given above).
-- Within the first 10 seconds, make the video's one question clear in NEW words: the viewer has just read the
-  title, so never repeat it word for word. The answer is one mechanism, built up to step by step, not a list of
-  separate tricks.
-- Size every big number against something everyday: "3 tonnes, about as heavy as two cars", "lower than a
-  three-storey building above the waves", "it tracks over 10,000 trains".
-- Show the catch and how it was solved: the weak spot, the trade-off or the failure, then the clever fix.
-- Once, put the viewer inside it in plain words: "If you were the pilot, would you turn back?" (never "Imagine").
-- End on the payoff, or on one short question a viewer can answer in a comment. Never ask them to subscribe."""
+# Short-form storytelling rules for the channel's question-led science format.
+OUTLIER_RULES = """How every Short should hold attention:
+- Start with a concrete, verified fact or a sharp question that names the subject in the first sentence.
+- By the first few seconds, make the central question unmistakable and create a reason to keep watching.
+- Move quickly from the surprising detail to the explanation. Each scene should add a new fact, visual or twist.
+- Translate scale into relatable comparisons only when the comparison is accurate and useful.
+- Show the mechanism: explain how something works, why it happens, or what makes the engineering difficult.
+- For uncertain science, say what is known, what scientists infer and what is still unknown.
+- Finish with the answer the opening promised. A short comment question is optional; never use fake cliffhangers
+  or tell viewers to wait, watch till the end, subscribe or follow."""
 
 # A channel check on 7 Dec 2026 rated the channel "looks mass produced": 22 of 30 titles opened with Why or How, and
 # every script opened with a fact and then repeated the title's question, in one skeleton. So each Short now gets
 # its own title form, opening and story shape, never the same as the last one or two (picked in write_script;
 # see variety.py). The named system and the one mechanism stay in every Short: only the packaging changes.
 TITLE_FORMS = {  # name: (weight, rule)
-    "why_how": (0.4, """a Why or How question about the named system, answered by the mechanism, e.g. "Why India
-  Lands Fighter Jets on Public Highways" (this channel's most viewed Short), "How BrahMos Skims 10 Metres Above the
-  Sea". The question mark is optional. No added promise or second sentence ("The Reason Is Genius")."""),
-    "statement": (0.25, """a plain statement of what the named system does that sounds impossible, NOT a question
-  and not starting with Why or How, e.g. "India's SMART Missile Drops a Torpedo in Mid-Air", "Rudram Finds Enemy
-  Radars by Listening to Them"."""),
-    "number": (0.2, """built on the one striking real number from the research notes, with the system named, NOT
-  starting with Why or How, e.g. "Agni-5 Can Hit a Target 5,000 km Away", "The 10-Metre Trick That Hides BrahMos
-  From Radar"."""),
+    "why_how": (0.4, """a Why or How question about the named subject, answered by the mechanism, e.g. "Why
+  Chandrayaan-3 Landed Near the Moon's South Pole", "How the James Webb Telescope Stays Colder Than Pluto". The
+  question mark is optional. No added promise or second sentence ("The Reason Is Genius")."""),
+    "statement": (0.25, """a plain statement of what the named subject does that sounds impossible, NOT a question
+  and not starting with Why or How, e.g. "Voyager 1 Runs on Less Power Than a Fridge", "A Neutron Star Spins 700
+  Times a Second"."""),
+    "number": (0.2, """built on the one striking real number from the research notes, with the subject named,
+  NOT starting with Why or How, e.g. "A Message to Voyager 1 Takes 23 Hours", "The 1.5 Million km Trip That Keeps
+  Webb in the Dark"."""),
     "story": (0.15, """a real, documented moment or story from the research notes, NOT a question, e.g. "The Day
-  India Landed a Fighter Jet on a Highway", "The Night ISRO Lost Contact With Vikram"."""),
+  Chandrayaan-3 Touched the Moon", "The Night ISRO Lost Contact With Vikram"."""),
 }
 OPENINGS = {  # how the first line works
-    "object": """Point at the thing itself with one concrete claim, as if it's on screen: "This missile flies lower
-  than a three-storey building." """,
+    "object": """Point at the thing itself with one concrete claim, as if it's on screen: "This telescope is colder
+  than anything on Pluto." """,
     "scene": """Drop the viewer into one real moment, in the present tense, as it happens: where, what, and what's at
   stake. Only a moment the research notes support.""",
-    "myth": """Start from what most people believe about it, then say that isn't how it works: "Most people think a
-  fighter jet turns with its wings." """,
-    "number": """Lead with the one striking real number, sized against something everyday: "Ten metres above the
-  waves, at nearly three times the speed of sound." """,
+    "myth": """Start from what most people believe about it, then say that isn't how it works: "Most people think
+  black holes suck everything in." """,
+    "number": """Lead with the one striking real number, sized against something everyday: "A teaspoon of this star
+  weighs as much as a mountain." """,
     "person": """Start with a real, named person in the story (a pilot, scientist, engineer, commander) and what they
   faced, only if the research notes name one; if they don't, open on a real moment instead.""",
     "question": """Ask one sharp question that names the subject, in different words from the title.""",
 }
 SHAPES = {  # how the story is built around the one mechanism
     "turn": """Around the middle (40-60% of the way in) comes ONE "wait, HOW?" turn: a short line that flips what the
-  viewer assumed. E.g. Rudram, India's anti-radiation missile: "It doesn't use radar to find the radar. It listens."
-  Then: it homes in on the enemy radar's own signal. Or the Su-30MKI's impossible-looking moves: everyone credits
-  the wings. "It's the engines." Then: the nozzles swivel and push the nose around. Before the turn, every line
+  viewer assumed. E.g. Chandrayaan-3's landing: everyone assumes it flew straight down. "It came in sideways."
+  Then: it braked horizontally at 1.7 km/s and only turned upright in the last minutes. Or a black hole: everyone
+  thinks it sucks everything in. "From far away, it pulls no harder than the star it was." Before the turn, every line
   sets up the puzzle; after it, every line explains the mechanism in concrete steps with real numbers.""",
     "problem_fix": """Problem, then fix: why this was hard or dangerous, the obvious idea that doesn't work, then the
   mechanism that solved it and what it made possible. The turn is the moment the fix is revealed, about two-thirds
@@ -226,16 +214,16 @@ to #1, mostly Indian hardware (a world record holder can be the #1 for scale), e
 # Picked for about a quarter of the defence and space Shorts: comparisons make people argue in the comments, and
 # comments push reach.
 SHORT_VERSUS = """
-Make this Short an "India vs the world" comparison of two specific machines with one clear question, e.g.
-"BrahMos vs Tomahawk: Which Is Harder to Stop?", "Tejas vs JF-17: Which Turns Tighter?", "Chandrayaan-3 vs Luna-25:
-Why Did Only One Land?". Name both in the topic; the answer rests on real numbers; fair and respectful, never
-mocking another country; viewers are asked which they'd pick."""
+Make this Short a comparison of two specific missions, objects or technologies with one clear question, e.g.
+"Chandrayaan-3 vs Luna-25: Why Did Only One Land?", "Webb vs Hubble: Why Can Only One See the First Galaxies?",
+"Neutron Star vs Black Hole: Which Is Stranger?". Name both in the topic; the answer rests on real numbers; fair and
+respectful, never mocking another country's programme; viewers are asked which they'd pick."""
 
 # Topic picking for Shorts (7 Dec 2026, from the channel review): a named system plus the one mechanism behind it.
 SHORT_TOPIC = """
-For a Short: the topic is a Why/How question about ONE named system or thing ("Why India lands fighter jets on
-public highways", "How Rudram finds a radar that's switched on"), and the angle names the ONE mechanism that
-answers it, the "wait, HOW?" part (e.g. "it has no radar of its own: it homes in on the enemy radar's signal").
+For a Short: the topic is a Why/How question about ONE named mission, object or technology ("Why Chandrayaan-3
+landed near the Moon's south pole", "How Webb sees light from the first galaxies"), and the angle names the ONE
+mechanism that answers it, the "wait, HOW?" part (e.g. "it sees infrared, so it must stay colder than -220 °C").
 Skip ideas that are only one fact, a list of facts or a news update with no mechanism to explain."""
 
 RESEARCH_SYSTEM = (
