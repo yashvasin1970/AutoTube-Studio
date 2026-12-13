@@ -759,6 +759,22 @@ def upload(vid: int):
     return jsonify({"queued": True})
 
 
+_approve_lock = threading.Lock()
+
+
+@app.post("/api/approve/<int:vid>")
+def approve(vid: int):
+    """A held private draft you watched and liked gets the next free publish time. Runs now, not behind a render in
+    the job queue: it's one quick YouTube call."""
+    with _approve_lock:  # two clicks (or two videos) must not take the same publish time
+        try:
+            slot = Pipeline(load_config()).approve(vid)
+        except Exception as exc:
+            log.error("Couldn't approve #%d: %s", vid, exc)
+            return jsonify({"ok": False, "error": str(exc)})
+    return jsonify({"ok": True, "publish_at": None if slot == "by-you" else slot})
+
+
 @app.post("/api/youtube/connect")
 def connect_youtube():
     if not uploader.has_client_file():

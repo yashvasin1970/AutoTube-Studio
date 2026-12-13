@@ -101,6 +101,10 @@ def put_back(line: str) -> bool:
     return True
 
 
+# upload.review_before_publish: every video that would be scheduled is uploaded as a private draft with this note,
+# and waits for the Approve button in AutoTube Studio (or: autotube approve <id>).
+APPROVAL_NOTE = ("Not scheduled: waiting for your approval. It's a private draft: watch it, then click Approve in "
+                 "AutoTube Studio to give it the next free publish time.")
 CUT_OFF = "Stopped before it finished (the app or PC was closed, or it got stuck)."
 # Failures that have nothing to do with the topic, besides the busy or offline services of is_temporary_error.
 _NOT_THE_TOPIC = ("daily limit", "Stopped before it finished", "tries again later", "retries later",
@@ -1084,6 +1088,9 @@ class Pipeline:
                                   "offline Windows voice. It's a private draft: listen to it, then publish it in "
                                   "YouTube Studio if it's fine (or delete it).")
                     publish_at = None
+                if publish_at and self.cfg["upload"].get("review_before_publish"):  # you watch every video first
+                    draft_note = APPROVAL_NOTE
+                    publish_at = None
             going_public = privacy != "private" or bool(publish_at)  # scheduled = public later
             skipped = None if do_upload else "Upload is off"
             if do_upload and going_public and footage["score"] < min_match:
@@ -1120,6 +1127,14 @@ class Pipeline:
                     if draft_note:
                         history.update(vid, error=draft_note)
                         log.warning(draft_note)
+                        try:  # it waits for you: say so, so it doesn't sit there unseen
+                            from . import alerts
+
+                            alerts.send(self.cfg, "👀 A video is waiting for you", f"#{vid} {meta['title']}: "
+                                        f"{draft_note} Approve it in AutoTube Studio to schedule it.",
+                                        ["eyes"], "", 3, f"approve:{vid}")
+                        except Exception as exc:
+                            log.debug("Couldn't send the waiting-for-you alert: %s", exc)
                     mk.step("upload", "done", "Uploaded, goes public on schedule" if publish_at else
                             {"private": "Uploaded as a private draft", "unlisted": "Uploaded as unlisted"}
                             .get(privacy, "Uploaded and public"))
@@ -1412,6 +1427,26 @@ class Pipeline:
                 log.info("Added #%d to the playlist %r", row["id"], title)
             done.append((row["youtube_id"], title))
         return done
+
+    def approve(self, vid: int) -> str:
+        """You watched a private draft that was held back ("Not scheduled": waiting for your approval, a fact-check
+        doubt, weak footage, the offline voice) and it's fine: it gets the next free publish time, like any other
+        video. Returns that time (RFC 3339 UTC), or "by-you" when you had already published or scheduled it."""
+        row = history.get(vid) or {}
+        if row.get("status") != "uploaded" or not row.get("youtube_id"):
+            raise ValueError("Only a video that is already on YouTube as a private draft can be approved.")
+        if row.get("publish_at"):
+            return row["publish_at"]
+        slot = self.short_publish_at(row.get("format") or "short")
+        if not slot:
+            raise ValueError("No publish times are set for this kind of video (upload.shorts_publish_times / "
+                             "long_publish_times), so publish it yourself in YouTube Studio.")
+        if uploader.schedule(row["youtube_id"], slot):
+            history.update(vid, publish_at=slot, error=None)
+            log.info("Approved #%d (%s): goes public at %s", vid, row.get("title"), slot)
+            return slot
+        history.update(vid, publish_at="by-you", error=None)  # already public or scheduled by you
+        return "by-you"
 
     def schedule_drafts(self, days: int = 7) -> int:
         """Every AutoTube upload of the last `days` days that is still an unscheduled private draft (uploaded with the

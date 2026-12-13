@@ -263,6 +263,10 @@ upload:
   privacy: "private"             # private = "draft": only you can see it in YouTube Studio > Content;
                                  # publish with Visibility > Public. (public | unlisted also work)
   min_footage_match: 0.6         # public/scheduled uploads need this footage score, or they're held for review
+  # true = every video is uploaded as a private draft that waits for you: watch it, then click Approve in
+  # AutoTube Studio (or run: autotube approve <id>) and it gets the next free publish time. false = videos are
+  # scheduled by themselves, as before (doubtful ones are still held: weak footage, a fact-check doubt).
+  review_before_publish: false
   # Shorts go public by themselves at the next free one of these local times (about 1 hour before your viewers'
   # busiest time: YouTube Studio > Analytics > Audience > "When your viewers are on YouTube"). One Short per time,
   # so give one time per daily Short. [] = Shorts stay private drafts that you publish yourself.

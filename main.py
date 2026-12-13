@@ -104,6 +104,14 @@ def cmd_upload(args) -> int:
     return 0
 
 
+def cmd_approve(args) -> int:
+    from autotube.pipeline import Pipeline
+
+    slot = Pipeline().approve(args.id)
+    print("You had already published or scheduled it." if slot == "by-you" else f"Approved: goes public at {slot}")
+    return 0
+
+
 def cmd_learn(args) -> int:
     from autotube import insights
     from autotube.config import load_config
@@ -421,6 +429,9 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--privacy", choices=["private", "unlisted", "public"])
     u.add_argument("--publish-at")
     u.set_defaults(func=cmd_upload)
+    apv = sub.add_parser("approve", help="schedule a private draft that was waiting for you (by its library id)")
+    apv.add_argument("id", type=int)
+    apv.set_defaults(func=cmd_approve)
 
     sub.add_parser("learn", help="study the channel's videos and stats (topics, formats, what gets views)"
                    ).set_defaults(func=cmd_learn)

@@ -788,6 +788,12 @@ async function upload(id, btn) {
   await post(`/api/upload/${id}`, { privacy: $("privacy").value });
   refresh();
 }
+async function approve(id, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = "Approving…"; }
+  const r = await post(`/api/approve/${id}`, {});
+  if (!r || !r.ok) alert("Couldn't approve it: " + ((r && r.error) || "unknown error"));
+  refresh();
+}
 async function connectYT() { await post("/api/youtube/connect", {}); refresh(); }
 
 // ---- Two computers sharing the folder (OneDrive): who makes what, and what the other one is doing.
@@ -1296,6 +1302,8 @@ function videoCard(v) {
     if (v.status === "rendered") actions.push(v.uploading
       ? `<button class="btn ghost" disabled>Uploading…</button>`
       : `<button class="btn ghost" onclick="upload(${v.id}, this)">Upload</button>`);
+    if (v.status === "uploaded" && v.youtube_id && !v.publish_at && (v.error || "").includes("Not scheduled"))
+      actions.push(`<button class="btn" onclick="approve(${v.id}, this)" title="Watched it and it's fine: give it the next free publish time">Approve</button>`);
     if (v.youtube_id) actions.push(`<a class="btn ghost" href="https://youtu.be/${esc(v.youtube_id)}" target="_blank" rel="noopener">Open on YouTube</a>`);
     if (v.has_post) actions.push(`<button class="btn ghost" onclick="showPost(${v.id})">Post</button>`);
     return `<div class="vid">
