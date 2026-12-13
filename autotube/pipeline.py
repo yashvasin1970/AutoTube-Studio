@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import computers, history, insights, pause, transfer, uploader, variety, visualcheck, wikimedia
+from . import computers, history, insights, pause, scriptcheck, transfer, uploader, variety, visualcheck, wikimedia
 from .captions import align, build_ass
 from .config import load_config, resolve
 from .demo import demo_script
@@ -559,6 +559,9 @@ class Pipeline:
         workdir: Path | None = None
         topic_line: str | None = None  # a queued or AI-picked topic, given back if this video fails
         earlier: dict | None = None    # a try of this video that stopped before the end: continued, not redone
+        fact_report: dict | None = None  # scriptcheck.fact_check's report, when it ran
+        fact_hold: str | None = None   # why the fact check holds this video back as a private draft
+        draft_scores: list[dict] = []  # each script draft's scores (scriptcheck.pick_best)
         succeeded = False
         mk = self._mk = Making(vid, fmt, opts.origin)
         try:
@@ -605,10 +608,28 @@ class Pipeline:
                         if queued_pillar:
                             pillar = self._choose_pillar(queued_pillar, fmt)
                             history.update(vid, pillar=pillar["name"])
+                qcfg = scriptcheck.settings(self.cfg)
+                past = history.recent_topics(int(qcfg["repeat_lookback"])) if qcfg["repeat_check"] else []
+                if topic and topic_line and past:  # a queued topic the channel already made: skip it (only a
+                    # near-identical one: you or a viewer asked for it, so a mere likeness isn't enough)
+                    rep = scriptcheck.find_repeat(topic, past, max(0.85, float(qcfg["repeat_threshold"])))
+                    if rep:
+                        log.warning("Skipping queued topic %r: too close to %r (%.0f%% alike)", topic, rep[1],
+                                    rep[0] * 100)
+                        topic, angle, topic_line = None, "", None
                 if not topic:
                     self._step(f"Picking a fresh {pillar['name']} topic", 0.02)
-                    idea = writer.pick_topic(pillar, fmt, history.recent_topics())
-                    topic, angle = idea.topic, idea.angle
+                    avoid: list[str] = []
+                    for attempt in range(3):  # an AI pick that repeats an earlier video gets two more tries
+                        idea = writer.pick_topic(pillar, fmt, avoid + history.recent_topics())
+                        topic, angle = idea.topic, idea.angle
+                        rep = scriptcheck.find_repeat(f"{topic} {angle}", past,
+                                                      float(qcfg["repeat_threshold"])) if past else None
+                        if not rep:
+                            break
+                        log.info("Topic %r is too close to %r (%.0f%% alike); picking another", topic, rep[1],
+                                 rep[0] * 100)
+                        avoid = [topic, rep[1]] + avoid
                     topic_line = queue_line(fmt, topic, angle, pillar["name"])
                     came_from = "Picked by the AI"
                 log.info("Topic: %s%s", topic, f" ({angle})" if angle else "")
@@ -668,8 +689,40 @@ class Pipeline:
                 if not earlier:
                     style = self.short_style(opts, fmt, pillar)
                     animated = style == "animated"
-                    self._step("Writing the script", 0.12)
-                    script = writer.write_script(topic, angle, pillar, fmt, notes, style=style)
+                    qcfg = scriptcheck.settings(self.cfg)
+                    n = max(1, int(qcfg["drafts_short" if fmt == "short" else "drafts_long"]))
+                    drafts = []
+                    for d in range(n):
+                        self._step("Writing the script" + (f" (draft {d + 1} of {n})" if n > 1 else ""),
+                                   0.12 + 0.02 * d)
+                        try:
+                            drafts.append(writer.write_script(topic, angle, pillar, fmt, notes, style=style))
+                        except Exception:
+                            if not drafts and d == n - 1:
+                                raise
+                            log.warning("Draft %d failed; going on with the others", d + 1, exc_info=True)
+                    if not drafts:
+                        raise RuntimeError("No script draft could be written")
+                    if len(drafts) > 1:
+                        self._step(f"Picking the strongest of {len(drafts)} scripts", 0.15)
+                    best, draft_scores = scriptcheck.pick_best(writer, drafts, notes, topic)
+                    script = drafts[best]
+                    if draft_scores:
+                        mk.set(drafts=draft_scores, draft_picked=best)
+                    if qcfg["fact_check"]:
+                        mk.step("factcheck")
+                        self._step("Fact-checking the script against the research", 0.17)
+                        fact_report = scriptcheck.fact_check(writer, script, notes, topic)
+                        script = clean_script(script, pillar)
+                        fact_hold = scriptcheck.needs_hold(fact_report, self.cfg)
+                        mk.set(factcheck=fact_report)
+                        if not fact_report["ran"]:
+                            mk.step("factcheck", "skipped", fact_report.get("reason", "Couldn't run")[:120])
+                        else:
+                            mk.step("factcheck", "failed" if fact_hold else "done",
+                                    f"{fact_report['checked']} claims checked, {len(fact_report['fixed'])} fixed"
+                                    + (f", {len(fact_report['unfixed'])} still wrong: held as a draft"
+                                       if fact_report["unfixed"] else ""))
             if opts.script_path or earlier:  # a saved script is drawn or filmed the way it was written
                 style = self.short_style(opts, fmt, pillar, script)
                 animated = style == "animated"
@@ -679,6 +732,9 @@ class Pipeline:
             mk.set(title=script.title, ranking_title=script.ranking_title, words=script.word_count(),
                    scenes=[{"text": s.narration, "rank": s.rank, "label": s.rank_label} for s in script.scenes])
             mk.step("script", "done", f"{len(script.scenes)} scenes, {script.word_count()} words")
+            if fact_report is None:
+                mk.step("factcheck", "skipped", "Off" if not scriptcheck.settings(self.cfg)["fact_check"] else
+                        "A saved script: not checked again" if (earlier or opts.script_path) else "Demo mode")
 
             stamp = now.strftime("%Y-%m-%d_%H%M")
             folder = OUTPUT_DIR / f"{stamp}_{fmt}_{slugify(script.title or topic or 'video')}"
@@ -690,6 +746,7 @@ class Pipeline:
             (folder / "script.json").write_text(json.dumps({
                 "topic": topic, "angle": angle, "pillar": pillar["name"], "format": fmt,
                 "script": script.model_dump(), "sources": sources, "research_notes": notes,
+                "fact_check": fact_report, "drafts": draft_scores,
             }, indent=2, ensure_ascii=False), encoding="utf-8")
             history.update(vid, title=script.title, folder=str(folder))
 
@@ -1018,6 +1075,9 @@ class Pipeline:
                     draft_note = (f"Not scheduled: only {footage.get('good', 0)} of {footage.get('shots', 0)} shots "
                                   f"clearly match the script (footage score {footage['score']:.0%}). It's a private "
                                   "draft: watch it, then publish it in YouTube Studio if it's fine.")
+                    publish_at = None
+                if publish_at and fact_hold:  # the fact check found a claim it couldn't fix: you decide
+                    draft_note = fact_hold
                     publish_at = None
                 if publish_at and getattr(narration, "voice_used", "") == "sapi":
                     draft_note = ("Not scheduled: Microsoft's voice service was down, so this was voiced with the "

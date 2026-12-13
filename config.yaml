@@ -145,6 +145,18 @@ voice:
     "INS": "I N S"
     "HAL": "H A L"
 
+# Script quality, before anything is recorded (scriptcheck.py). Each step is a bonus: if the AI is busy, the video
+# goes on as before. Every extra draft is one more AI call (mind Gemini's free daily limit).
+quality:
+  fact_check: true               # every number, date and record is checked against the research; wrong ones are fixed
+  hold_on_unfixed: true          # a claim the research contradicts that couldn't be fixed: private draft, not scheduled
+  hold_if_unchecked: false       # true = hold the video too when the fact check couldn't run
+  drafts_short: 2                # scripts written per Short; an AI editor scores hook, clarity, payoff and accuracy
+  drafts_long: 1                 # and only the best one is made (1 = off)
+  repeat_check: true             # skip a topic that's nearly the same as one the channel already made
+  repeat_threshold: 0.6          # 0-1: how alike two topics may be (lower = stricter)
+  repeat_lookback: 150           # how many past videos are compared
+
 # Optional 3D engine for animated Shorts (formats.short.animation_engine: blender). Same scripts, same story: each
 # scene is built in 3D and rendered by Blender (free from blender.org), then joined with the voice, captions and
 # music as usual. If Blender is missing or a scene fails, that scene is drawn by the 2D engine instead.
