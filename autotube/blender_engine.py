@@ -141,6 +141,24 @@ def available(cfg: dict | None = None) -> tuple[bool, str]:
     return True, exe
 
 
+def version(cfg: dict | None = None) -> str | None:
+    """The installed Blender's version ("Blender 5.3.1"), or None when it isn't found or doesn't answer."""
+    exe = find_blender(cfg)
+    if not exe:
+        return None
+    if Path(exe).stem.lower().startswith("python"):  # the bpy module in a Python (tests, servers)
+        cmd = [exe, "-c", "import bpy; print('Blender', bpy.app.version_string)"]
+    else:
+        cmd = [exe, "--version"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                             creationflags=_NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    line = next((ln.strip() for ln in out.splitlines() if ln.strip().startswith("Blender ")), "")
+    return line or None
+
+
 def choose_engine(cfg: dict, pillar: dict | None = None, wanted: str | None = None) -> str:
     """Chosen on the command line > the pillar's animation_engine > formats.short.animation_engine > "2d"."""
     for v in (wanted, (pillar or {}).get("animation_engine"),
