@@ -173,6 +173,9 @@ blender:
   parallel: 1                    # scenes rendered at the same time (1 with a single graphics card)
   timeout_per_scene: 900         # seconds before a scene is given up on (and drawn in 2D)
   fallback_to_2d: true           # false = a Blender failure fails the video instead
+  thumbnail: true                # a 3D Short's cover is rendered as its own full-size, high-quality still
+                                 # (one scene, no callout) instead of a frame grabbed from the video
+  thumbnail_samples: 64          # its quality (one picture, so it can be much higher than the video's)
 
 formats:
   short:

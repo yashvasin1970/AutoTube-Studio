@@ -121,3 +121,36 @@ def test_cache_reuses_identical_scene(tmp_path, monkeypatch):
     monkeypatch.setattr(be.subprocess, "run", no_blender)
     out = be.render_scene("/x/blender", sc, 12, tmp_path / "s.mp4", 1080, 1920, 3, 0, s)
     assert out.read_bytes() == b"video"
+
+
+def test_render_still_for_the_thumbnail(tmp_path, monkeypatch):
+    """One full-size frame, no callout, never the flat draft look, more samples than the video."""
+    fake = tmp_path / "blender"
+    fake.write_text("")
+    monkeypatch.setattr(be, "find_blender", lambda cfg=None: str(fake))
+    captured = {}
+
+    class Done:
+        returncode = 0
+        stdout = stderr = ""
+
+    def fake_run(cmd, **kw):
+        spec = json.loads(Path(cmd[-1]).read_text(encoding="utf-8"))
+        captured["spec"] = spec
+        (Path(spec["out_dir"]) / f"frame_{spec['still']:04d}.png").write_bytes(b"png")
+        return Done()
+
+    monkeypatch.setattr(be.subprocess, "run", fake_run)
+    out = be.render_still(dict(SCENES[0], _fade=4), 40, tmp_path / "thumb_3d.png", 1080, 1920, 3, 0,
+                          {"blender": {"speed": "draft"}})
+    spec = captured["spec"]
+    assert out.read_bytes() == b"png" and not (tmp_path / "blender_still_000").exists()
+    assert spec["still"] == 28 and spec["no_callout"] is True and spec["fade"] == 0
+    assert (spec["width"], spec["height"]) == (1080, 1920)          # full size, even at draft speed
+    assert spec["engine"] == "cycles" and spec["samples"] == 64     # never the flat look; thumbnail_samples
+
+
+def test_render_still_without_blender_raises(tmp_path):
+    with pytest.raises(RuntimeError):
+        be.render_still(dict(SCENES[0]), 40, tmp_path / "t.png", 1080, 1920, 3, 0,
+                        {"blender": {"path": str(tmp_path / "nope")}})

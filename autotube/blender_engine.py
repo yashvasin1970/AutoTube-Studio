@@ -60,6 +60,8 @@ def settings(cfg: dict | None) -> dict:
         "fallback_to_2d": bool(b.get("fallback_to_2d", True)),
         "cache": bool(b.get("cache", True)),
         "cache_days": int(b.get("cache_days") or 14),
+        "thumbnail": bool(b.get("thumbnail", True)),
+        "thumbnail_samples": int(b.get("thumbnail_samples") or 64),
     }
 
 
@@ -224,6 +226,42 @@ def render_scene(exe: str, scene: dict, frames: int, out: Path, w: int, h: int, 
         except OSError as exc:
             log.debug("Couldn't cache Blender scene %d: %s", index, exc)
     log.info("Blender scene %d: %d frames in %.0f s", index, frames, time.time() - t0)
+    return out
+
+
+def render_still(scene: dict, frames: int, out: Path, w: int, h: int, seed: int, index: int,
+                 cfg: dict | None = None, at: float = 0.7) -> Path:
+    """The thumbnail's picture: one frame of a 3D scene (`at` = how far into the scene, after the icons have popped
+    in), rendered at full size with more samples than the video, without the callout (the cover has its own text).
+    The flat draft look is never used for it: Cycles then, which works on any PC. Raises when Blender can't."""
+    s = settings(cfg)
+    ok, exe = available(cfg)
+    if not ok:
+        raise RuntimeError(exe)
+    engine = "cycles" if s["render_engine"] == "workbench" else s["render_engine"]
+    work = out.parent / f"blender_still_{index:03d}"
+    shutil.rmtree(work, ignore_errors=True)
+    frames_dir = work / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    frame = max(1, min(frames, round(frames * at)))
+    spec = {"scene": {k: v for k, v in scene.items() if not k.startswith("_")}, "frames": frames, "fps": FPS,
+            "width": w // 2 * 2, "height": h // 2 * 2, "seed": seed, "index": index, "out_dir": str(frames_dir),
+            "engine": engine, "samples": max(s["samples"], s["thumbnail_samples"]), "font": _font(),
+            "frame_step": 1, "gpu": s["gpu"], "fade": 0, "still": frame, "no_callout": True}
+    spec_path = work / "spec.json"
+    spec_path.write_text(json.dumps(spec, indent=1), encoding="utf-8")
+    t0 = time.time()
+    proc = subprocess.run(_command(exe, spec_path), cwd=str(work), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=s["timeout_per_scene"], creationflags=_NO_WINDOW)
+    pngs = sorted(frames_dir.glob("frame_*.png"))
+    if proc.returncode != 0 or not pngs:
+        tail = "\n".join((proc.stdout + "\n" + proc.stderr).strip().splitlines()[-6:])
+        raise RuntimeError(f"Blender couldn't render the thumbnail (exit {proc.returncode}):\n{tail}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(pngs[-1]), out)
+    shutil.rmtree(work, ignore_errors=True)
+    log.info("Blender thumbnail: scene %d, frame %d of %d, %s %d samples, in %.0f s", index, frame, frames,
+             engine, spec["samples"], time.time() - t0)
     return out
 
 

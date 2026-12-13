@@ -795,6 +795,9 @@ def set_render(spec: dict) -> None:
     scene.render.fps = int(spec["fps"])
     scene.frame_start, scene.frame_end = 1, int(spec["frames"])
     scene.frame_step = max(1, int(spec.get("frame_step") or 1))  # 2 = "on twos": half the frames to render
+    if spec.get("still"):  # the thumbnail: just this one frame of the scene
+        scene.frame_start = scene.frame_end = max(1, min(int(spec["frames"]), int(spec["still"])))
+        scene.frame_step = 1
     engine = str(spec.get("engine") or "eevee").lower()
     names = {"eevee": ["BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"], "workbench": ["BLENDER_WORKBENCH"],
              "cycles": ["CYCLES"]}.get(engine, ["BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"])
@@ -930,7 +933,7 @@ def build(spec: dict) -> None:
 
     # the callout: a big extruded number or word, popping in
     callout = " ".join(str(sc.get("callout") or "").split())[:24].upper()
-    if callout:
+    if callout and not spec.get("no_callout"):  # the thumbnail has its own big text instead
         col = ACCENT
         if callout.startswith("+"):
             col = (0.15, 0.95, 0.35)
