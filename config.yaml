@@ -6,38 +6,36 @@ channel:
   name: "Beyond_Horizon"
   language: "en"                 # ISO code used for YouTube metadata
   language_name: "English"       # language the script is written in
-  audience: "viewers, mostly from India, who love India's missiles, warships and space programme, and mind-blowing science questions"
-  tone: "curious and high-energy: open with one surprising question, then prove the answer with concrete numbers; proud of India's achievements; accurate and respectful, never inflammatory"
-  # The autopilot rotates through these content pillars so the channel stays varied.
-  # Based on the channel's own views (checked 2026-11-21, 68 public videos): Shorts about India's missiles,
-  # warships and space programme, and everyday "why/how" science questions (crows, CAPTCHAs, Voyager) get
-  # 150-1,300 views; news about other countries' space hardware (NASA probes, SpaceX, China, Vulcan) got
-  # under 20; long videos get 0-55.
-  # category_id: 27 = Education, 28 = Science & Technology, 24 = Entertainment, 22 = People & Blogs
+  audience: "curious viewers in India and around the world who enjoy space exploration, astronomy, ISRO and NASA missions, cosmic mysteries, and surprising science and future technology"
+  tone: "curious, cinematic and clear: open with one specific question or surprising fact, explain it with verified evidence and simple comparisons, and make complex science understandable without exaggeration"
+  # Space + Science focus: one repeatable question-led format across three closely related pillars.
+  # Keep ISRO and Indian space achievements visible while making topics understandable to a global audience.
+  # category_id: 27 = Education, 28 = Science & Technology
   pillars:
-    - name: "India's missiles, jets & warships"
-      description: "One surprising question about India's defense hardware: DRDO missiles and air defense, Indian Air Force fighters and the Indian Navy's warships and submarines, answered with clear capability numbers. Ranked countdowns by speed, range or power work well here. Factual and respectful: no inflammatory or partisan takes on conflicts."
+    - name: "Space Missions & Exploration"
+      description: "Question-led stories about ISRO, NASA, ESA and other documented space missions: rockets, Moon and Mars exploration, satellites, space telescopes, astronauts and the engineering challenges behind missions. Include Indian achievements naturally, but choose stories for their interesting question rather than as routine news recaps."
       category_id: 28
-      fallback_visuals: ["missile launch", "fighter jet", "warship", "submarine"]
-      short_seconds: 65            # breakout India-defence Shorts run 75-90 s (vidIQ, 25 Nov 2026)
-      follow_text: "Follow for India's defence stories"
-      playlist_title: "India's Missiles, Jets & Warships"
-      playlist_description: "Short, surprising answers about India's DRDO missiles, IAF fighters and Indian Navy warships and submarines."
-    - name: "ISRO & India's space race"
-      description: "One surprising question about India in space: ISRO missions, Gaganyaan and its robot Vyommitra, Chandrayaan, and Indian space startups like Skyroot and Agnikul. What makes it hard, a first, or cheaper than anyone else's."
+      fallback_visuals: ["rocket launch", "spacecraft in orbit", "Moon surface", "Mars rover", "space telescope"]
+      short_seconds: 40
+      follow_text: "Follow for space missions and discoveries"
+      playlist_title: "Space Missions & Exploration"
+      playlist_description: "The surprising questions behind space missions, rockets, satellites and exploration."
+    - name: "Cosmic Mysteries & Astronomy"
+      description: "One compelling, answerable question about black holes, neutron stars, exoplanets, galaxies, dark matter, the early universe, stars or unusual planetary science. Explain what scientists know, what evidence supports it, and what remains uncertain."
       category_id: 28
-      fallback_visuals: ["rocket launch", "satellite orbit", "mission control", "moon surface"]
-      short_seconds: 65            # breakout ISRO Shorts run 75-90 s (vidIQ, 25 Nov 2026)
-      follow_text: "Follow for India's space race"
-      playlist_title: "ISRO & India's Space Race"
-      playlist_description: "ISRO missions, Gaganyaan, Chandrayaan and India's space startups: what makes each one hard, first or cheaper."
-    - name: "Mind-blowing science questions"
-      description: "Universal why/how questions anyone would ask, about space, nature and everyday technology, like why crows pass grudges to their grandkids, how CAPTCHAs know you are human, or why a message to Voyager 1 takes 48 hours. Wonder, not news: never a recap of another country's launch, deal or mission update."
+      fallback_visuals: ["black hole accretion disk", "spiral galaxy", "exoplanet", "neutron star", "deep space nebula"]
+      short_seconds: 40
+      follow_text: "Follow for cosmic mysteries"
+      playlist_title: "Cosmic Mysteries & Astronomy"
+      playlist_description: "Black holes, strange worlds, galaxies and the biggest questions in astronomy."
+    - name: "Future Science & Technology"
+      description: "Surprising why/how stories about the science shaping the future: propulsion, robotics, AI, quantum technology, materials, energy, physics and Indian engineering innovation. Focus on a real mechanism, breakthrough or limitation, not hype or unsupported predictions."
       category_id: 28
-      fallback_visuals: ["galaxy stars", "planet earth orbit", "nature wildlife", "technology circuit"]
-      follow_text: "Follow for a mind-blowing question daily"
-      playlist_title: "Mind-Blowing Science Questions"
-      playlist_description: "The why and how questions anyone would ask about space, nature and everyday technology, answered fast."
+      fallback_visuals: ["rocket engine test", "robotics laboratory", "satellite technology", "quantum computer", "scientific experiment"]
+      short_seconds: 40
+      follow_text: "Follow for future science and technology"
+      playlist_title: "Future Science & Technology"
+      playlist_description: "The science and engineering behind tomorrow's technology, explained through surprising questions."
 
 growth:                          # turning viewers into subscribers
   follow_card: true              # a Short's last seconds show the pillar's follow_text (on screen only, never spoken)

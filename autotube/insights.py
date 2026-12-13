@@ -151,6 +151,62 @@ def _style_watch(videos: list[dict]) -> dict:
     return {k: {"avg": round(sum(x) / len(x)), "n": len(x)} for k, x in groups.items() if len(x) >= 3}
 
 
+def _format_group(title: str) -> str:
+    """Classify a title into a broad repeatable format for channel-level comparisons."""
+    t = (title or "").lower()
+    if re.search(r"\\btop\\s+\\d+|\\b\\d+\\s+(fastest|biggest|largest|greatest|most)\\b", t):
+        return "countdown"
+    if re.search(r"\\bwhy\\b|\\bhow\\b|\\bwhat\\b|\\bcan\\b|\\bwould\\b|\\bdoes\\b|\\bis\\b", t):
+        return "question"
+    return "other"
+
+
+def _length_group(seconds: int) -> str:
+    if seconds < 30:
+        return "under_30s"
+    if seconds < 45:
+        return "30_44s"
+    if seconds < 60:
+        return "45_59s"
+    if seconds < 90:
+        return "60_89s"
+    return "90s_plus"
+
+
+def performance_patterns(videos: list[dict]) -> dict:
+    """Compare format and duration groups using median views/day and available retention.
+
+    Groups with fewer than three videos are omitted to avoid over-reading tiny samples.
+    """
+    groups: dict[str, list[dict]] = {}
+    today = dt.date.today()
+    for v in videos:
+        if v.get("privacy") != "public" or not (0 < v.get("seconds", 0) <= 180):
+            continue
+        try:
+            age = (today - dt.date.fromisoformat(v["published"])).days
+        except (KeyError, ValueError):
+            continue
+        if age < 2:
+            continue
+        row = {"views_per_day": v.get("views", 0) / max(age, 1),
+               "viewed_pct": v.get("viewed_pct")}
+        groups.setdefault("format:" + _format_group(v.get("title", "")), []).append(row)
+        groups.setdefault("length:" + _length_group(v["seconds"]), []).append(row)
+
+    result = {}
+    for name, rows in groups.items():
+        if len(rows) < 3:
+            continue
+        item = {"videos": len(rows),
+                "median_views_per_day": round(statistics.median(x["views_per_day"] for x in rows), 1)}
+        retention = [x["viewed_pct"] for x in rows if x["viewed_pct"] is not None]
+        if len(retention) >= 3:
+            item["avg_viewed_pct"] = round(sum(retention) / len(retention))
+        result[name] = item
+    return result
+
+
 def _watch_note(v: dict) -> str:
     parts = []
     if v.get("viewed_pct") is not None:
@@ -229,6 +285,7 @@ Keep recommendations factual and brand-safe: respectful, no inflammatory or part
         "recent_hits": recent["hits"],
         "recent_flops": recent["flops"],
         "style_watch": _style_watch(videos),
+        "performance_patterns": performance_patterns(videos),
         # Shorts that held viewers best (by % watched, at least 50 views), even if few people saw them yet
         "best_held": [{"title": clean_title(v["title"]) or v["title"], "views": v["views"],
                        "viewed_pct": v["viewed_pct"], **({"stayed_pct": v["stayed_pct"]} if "stayed_pct" in v else {})}
@@ -287,6 +344,15 @@ def prompt_block(data: dict | None) -> str:
         return "\n".join(f"  - {v['title']} ({v['views']} views after {v['days']} days{_watch_note(v)})"
                          for v in items)
 
+    patterns = data.get("performance_patterns") or {}
+    if patterns:
+        text += "\\nMeasured Short patterns (groups need at least 3 videos; views/day helps account for upload age):"
+        for name, stats in sorted(patterns.items()):
+            detail = f"{stats['videos']} videos, median {stats['median_views_per_day']} views/day"
+            if "avg_viewed_pct" in stats:
+                detail += f", {stats['avg_viewed_pct']}% average viewed"
+            text += f"\\n  - {name}: {detail}"
+        text += "\\nTreat these as directional signals, not guarantees; prefer patterns supported by enough uploads."
     sw = data.get("style_watch") or {}
     if "countdown" in sw and "question" in sw:
         text += (f"\nMeasured on this channel: ranked-countdown Shorts are watched {sw['countdown']['avg']}% through on "
