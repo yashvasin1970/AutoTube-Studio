@@ -255,6 +255,7 @@ class JobOptions:
     origin: str = ""                 # "autopilot" or "you", shown in the studio's making-of
     style: str | None = None         # Shorts: "footage" or "animated" (a drawn "what if" story); None = config.
                                      # Long videos are always footage.
+    engine: str | None = None        # animated Shorts: "2d" (drawn in Python) or "blender" (3D); None = config
 
 
 CATCH_UP_BEHIND_DAYS = 1  # upload.*_catch_up_times are used while the next free normal time is further off than this
@@ -723,12 +724,29 @@ class Pipeline:
             reused = None if animated else self._load_plan(workdir, plan_key)
             if animated:  # a drawn "what if" story: every scene is drawn, nothing is searched for
                 from . import animate  # needs numpy: only loaded for animated videos
-                self._step("Drawing the animation", 0.27)
+                from . import blender_engine
+
                 spans = narration.scene_spans
                 specs = [s.model_dump() for s in script.scenes]
-                paths = animate.render_scenes(
-                    specs, spans, workdir, width, height, seed,
-                    on_progress=lambda p, msg: self._step(msg, 0.27 + 0.1 * p))
+                engine = blender_engine.choose_engine(self.cfg, pillar, opts.engine)
+                engine_note = ""
+                if engine == "blender":
+                    self._step("Rendering the animation in 3D (Blender)", 0.27)
+                    paths, rep = blender_engine.render_scenes(
+                        specs, spans, workdir, width, height, seed, self.cfg,
+                        on_progress=lambda p, msg: self._step(msg, 0.27 + 0.1 * p))
+                    if rep["engine"] == "2d":
+                        engine_note = " in 2D (Blender: " + rep["reason"][:80] + ")"
+                    elif rep["fallback"]:
+                        engine_note = f" ({rep['blender']} in 3D, {rep['fallback']} in 2D)"
+                    else:
+                        engine_note = " in 3D with Blender"
+                    mk.set(engine=rep["engine"])
+                else:
+                    self._step("Drawing the animation", 0.27)
+                    paths = animate.render_scenes(
+                        specs, spans, workdir, width, height, seed,
+                        on_progress=lambda p, msg: self._step(msg, 0.27 + 0.1 * p))
                 shots = []
                 for i, ((a, b), path) in enumerate(zip(spans, paths)):
                     frames = max(1, round(b * FPS) - round(a * FPS))
@@ -739,7 +757,7 @@ class Pipeline:
                 sfx_path = animate.make_sfx(specs, spans, narration.duration, workdir / "sfx.wav")
                 footage = {"score": 1.0, "shots": len(shots), "good": len(shots), "subject_needed": 0,
                            "subject_shown": 0, "missing": 0, "animated": True}
-                mk.step("footage", "done", f"Drew {len(shots)} animated scenes")
+                mk.step("footage", "done", f"Drew {len(shots)} animated scenes{engine_note}")
                 mk.step("check", "skipped", "Drawn by AutoTube: nothing to check")
             elif reused:  # the stopped try already found and AI-checked the footage for this exact voiceover
                 shots, footage, thumb_pick, seed = reused

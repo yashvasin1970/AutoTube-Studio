@@ -147,6 +147,18 @@ voice:
     "INS": "I N S"
     "HAL": "H A L"
 
+# Optional 3D engine for animated Shorts (formats.short.animation_engine: blender). Same scripts, same story: each
+# scene is built in 3D and rendered by Blender (free from blender.org), then joined with the voice, captions and
+# music as usual. If Blender is missing or a scene fails, that scene is drawn by the 2D engine instead.
+blender:
+  path: ""                       # blender.exe; empty = found automatically (PATH, then C:\Program Files\Blender Foundation)
+  render_engine: eevee           # eevee = fast, needs a graphics card | cycles = slower, works on any CPU | workbench = quickest, flat
+  samples: 16                    # quality per frame (eevee 16-32 is plenty; cycles 32-64 with denoising)
+  scale: 1.0                     # render at this fraction of the video size and upscale (0.5 = about 4x faster)
+  parallel: 1                    # scenes rendered at the same time (1 with a single graphics card)
+  timeout_per_scene: 900         # seconds before a scene is given up on (and drawn in 2D)
+  fallback_to_2d: true           # false = a Blender failure fails the video instead
+
 formats:
   short:
     width: 1080
@@ -157,6 +169,9 @@ formats:
                                  # (each pillar's short_style overrides this)
                                  # (shadow figure, illustrated scenes; free, made on this PC). Shorts switched to
                                  # animated on 25 Nov 2026 at the user's request; long videos stay footage.
+    animation_engine: 2d         # how animated Shorts are drawn: 2d = in Python (fast, no install) | blender = lit 3D
+                                 # scenes rendered with Blender (see blender: below). A pillar's own animation_engine
+                                 # overrides this; `main.py make --engine blender` overrides both for one video.
     shot_seconds: 2.8            # how often the footage cuts
     hook_shot_seconds: 1.6       # faster cuts during the opening line, where most viewers decide to stay
     captions: "word_pop"         # big centered words with the spoken word highlighted
