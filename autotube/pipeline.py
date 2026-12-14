@@ -105,22 +105,6 @@ def put_back(line: str) -> bool:
 # and waits for the Approve button in AutoTube Studio (or: autotube approve <id>).
 APPROVAL_NOTE = ("Not scheduled: waiting for your approval. It's a private draft: watch it, then click Approve in "
                  "AutoTube Studio to give it the next free publish time.")
-# formats.short.concepts_in_3d: a Short that explains a concept (how or why something works, what happens if...) is
-# an animated Short rendered in 3D with Blender, whatever its pillar. News and mission events keep real footage.
-_CONCEPT = re.compile(
-    r"^\s*(how|why|what (is|are|was|were|happens|would|if|makes|causes|does|do)|explained|inside|the (science|physics))\b"
-    r"|\b(explained|how (it|they|does|do|did|can|could|would|is|are)\b|works?\b|science (of|behind)|physics (of|behind)"
-    r"|what happens|why (do|does|did|is|are|can|can't|don't))", re.IGNORECASE)
-_NEWS = re.compile(r"\b(news|breaking|today|this week|announced|announces|update|launch date|launches on|live)\b",
-                   re.IGNORECASE)
-
-
-def is_concept(topic: str | None, angle: str | None = "") -> bool:
-    """Does this topic explain a concept (how/why something works), rather than report news or an event?"""
-    text = f"{topic or ''} {angle or ''}"
-    return bool(_CONCEPT.search(text)) and not _NEWS.search(text)
-
-
 CUT_OFF = "Stopped before it finished (the app or PC was closed, or it got stuck)."
 # Failures that have nothing to do with the topic, besides the busy or offline services of is_temporary_error.
 _NOT_THE_TOPIC = ("daily limit", "Stopped before it finished", "tries again later", "retries later",
@@ -331,27 +315,31 @@ class Pipeline:
                                               -oldest_first.index(i)))
         return pillars[best]
 
-    def concept_3d(self, fmt: str, topic: str | None, angle: str | None = "") -> bool:
-        """formats.short.concepts_in_3d (user, 13 Dec 2026: "when explaining a concept use 3d animation"): a Short
-        that explains a concept is animated and rendered in 3D with Blender."""
-        return (fmt == "short" and bool(self.cfg["formats"]["short"].get("concepts_in_3d", True))
-                and is_concept(topic, angle))
+    def explainer_slots(self, fmt: str, style: str) -> int:
+        """How many scenes of this video the writer may explain as 3D diagrams (blender.explainers; user, 13 Dec
+        2026: "do not create the entire video in blender, only the part that looks good 3D animated, and explain the
+        concept clearly"). 0 for drawn videos, when switched off, or when Blender isn't installed."""
+        b = self.cfg.get("blender") or {}
+        if style == "animated" or not b.get("explainers", True):
+            return 0
+        n = int(b.get("explainers_per_short" if fmt == "short" else "explainers_per_long", 2 if fmt == "short" else 4))
+        if n <= 0:
+            return 0
+        from . import blender_engine
 
-    def short_style(self, opts: JobOptions, fmt: str, pillar: dict, script: VideoScript | None = None,
-                    topic: str | None = None, angle: str | None = "") -> str:
+        return n if blender_engine.available(self.cfg)[0] else 0
+
+    def short_style(self, opts: JobOptions, fmt: str, pillar: dict, script: VideoScript | None = None) -> str:
         """How a Short looks: "animated" (a drawn "what if" story) or "footage" (narration over real footage).
         Long videos are always footage. Chosen in Studio or on the command line > a saved script's own style
-        > a concept explainer (concepts_in_3d) > the pillar's short_style > formats.short.style. 6 Dec 2026: defence
-        and ISRO Shorts are footage again (real jets and rockets got the views), the science questions stay drawn."""
+        > the pillar's short_style > formats.short.style. 6 Dec 2026: defence and ISRO Shorts are footage again
+        (real jets and rockets got the views), the science questions stay drawn."""
         if fmt != "short":
             return "footage"
         if opts.style:
             return opts.style.lower()
         if script is not None:
             return "animated" if any(s.setting for s in script.scenes) else "footage"
-        if self.concept_3d(fmt, topic, angle):
-            log.info("Explains a concept: an animated Short in 3D")
-            return "animated"
         return str(pillar.get("short_style") or self.cfg["formats"]["short"].get("style") or "footage").lower()
 
     @staticmethod
@@ -717,16 +705,18 @@ class Pipeline:
                     mk.step("research", "skipped", "Off")
                 mk.step("script")
                 if not earlier:
-                    style = self.short_style(opts, fmt, pillar, topic=topic, angle=angle)
+                    style = self.short_style(opts, fmt, pillar)
                     animated = style == "animated"
                     qcfg = scriptcheck.settings(self.cfg)
                     n = max(1, int(qcfg["drafts_short" if fmt == "short" else "drafts_long"]))
                     drafts = []
+                    slots = self.explainer_slots(fmt, style)  # scenes the writer may explain in 3D
                     for d in range(n):
                         self._step("Writing the script" + (f" (draft {d + 1} of {n})" if n > 1 else ""),
                                    0.12 + 0.02 * d)
                         try:
-                            drafts.append(writer.write_script(topic, angle, pillar, fmt, notes, style=style))
+                            drafts.append(writer.write_script(topic, angle, pillar, fmt, notes, style=style,
+                                                              diagrams=slots))
                         except Exception:
                             if not drafts and d == n - 1:
                                 raise
@@ -805,18 +795,21 @@ class Pipeline:
                              60 / info["period"], moved, len(shots) - 1)
             stock = StockFootage(self.cfg, providers=pillar.get("providers"))  # a topic area's own sources
             footage: dict = {"score": 0.0}
+            explained: list[int] = []  # scenes explained as 3D diagrams (_explain_in_3d)
             thumb_pick: int | None = None
             sfx_path: Path | None = None
             plan_key = self._plan_key(script, narration, width, height)
             reused = None if animated else self._load_plan(workdir, plan_key)
+            if not animated and not reused:  # the scenes the script explains as 3D diagrams: one shot each
+                shots, explained = self._explain_in_3d(script, shots, workdir, width, height, seed,
+                                                       self.explainer_slots(fmt, "footage"))
             if animated:  # a drawn "what if" story: every scene is drawn, nothing is searched for
                 from . import animate  # needs numpy: only loaded for animated videos
                 from . import blender_engine
 
                 spans = narration.scene_spans
                 specs = [s.model_dump() for s in script.scenes]
-                engine = blender_engine.choose_engine(  # a concept explainer is rendered in 3D
-                    self.cfg, pillar, opts.engine or ("blender" if self.concept_3d(fmt, topic, angle) else None))
+                engine = blender_engine.choose_engine(self.cfg, pillar, opts.engine)
                 engine_note = ""
                 self._blender_still = None  # how this video's cover is rendered in 3D, if it is
                 if engine == "blender":
@@ -861,21 +854,25 @@ class Pipeline:
                 mk.step("check", "done", "Checked in the earlier try")
             elif stock.enabled:
                 stock.prune()
+                film = [s for s in shots if s.clip is None]  # the shots that need footage (not the 3D ones)
                 requests_ = [ShotRequest(queries=s.queries, seconds=s.frames / FPS, fallback=s.fallback,
                                          exact=script.scenes[s.scene].subject if s.scene < len(script.scenes) else "")
-                             for s in shots]
+                             for s in film]
                 # The video's visual vocabulary (concrete, filmable nouns). Narration is left out on
                 # purpose: generic words like "burns fast" matched barbecue clips by accident.
                 context = " ".join(" ".join(s.visual_queries) for s in script.scenes)
                 footage = stock.fill(requests_, "portrait" if height > width else "landscape",
                                      min(width, height), seed, context=context)
-                for shot, req in zip(shots, requests_):
+                for shot, req in zip(film, requests_):
                     shot.clip = req.clip
+                footage["explained"] = len(explained)
                 log.info("Footage match: %d of %d shots strong, main subject shown in %d of %d, score %.0f%%",
                          footage["good"], footage["shots"], footage["subject_shown"], footage["subject_needed"],
                          footage["score"] * 100)
                 mk.step("footage", "done", f"{footage['good']} of {footage['shots']} shots clearly match the script"
-                        + (f", {footage['missing']} without footage" if footage["missing"] else ""))
+                        + (f", {footage['missing']} without footage" if footage["missing"] else "")
+                        + (f"; {len(explained)} scene{'s' if len(explained) > 1 else ''} explained in 3D"
+                           if explained else ""))
                 if self.cfg["visuals"].get("ai_check", True) and not opts.demo and writer_status(self.cfg)[0]:
                     try:  # the AI looks at a frame of every shot and replaces the ones that don't fit
                         mk.step("check")
@@ -883,7 +880,7 @@ class Pipeline:
                         for wait in (*CHECK_RETRY_WAITS, None):  # Google's AI is often busy for a few minutes
                             try:
                                 visual = visualcheck.check_and_fix(
-                                    shots=shots, requests=requests_, stock=stock, writer=ScriptWriter(self.cfg),
+                                    shots=film, requests=requests_, stock=stock, writer=ScriptWriter(self.cfg),
                                     title=script.title, topic=topic or script.title, fmt=fmt,
                                     # "[shows: HAL Tejas Mk1A]": a look-alike jet is rejected
                                     scene_lines=[(f"[shows: {s.subject}] " if s.subject else "") + s.narration
@@ -891,7 +888,7 @@ class Pipeline:
                                     orientation="portrait" if height > width else "landscape",
                                     min_side=min(width, height), seed=seed, workdir=workdir, width=width,
                                     height=height,
-                                    on_frames=lambda idx: mk.preview_frames(workdir / "check", idx, len(shots)))
+                                    on_frames=lambda idx: mk.preview_frames(workdir / "check", idx, len(film)))
                                 break
                             except Exception as exc:
                                 if wait is None or not is_temporary_error(exc):
@@ -903,19 +900,23 @@ class Pipeline:
                         footage["visual"] = visual
                         if visual.get("checked"):
                             footage["score"] = visual["visual_ok"]  # what the AI saw beats tag matching
-                            mk.checked_frames(workdir / "check", len(shots), visual)
+                            mk.checked_frames(workdir / "check", len(film), visual)
                             swapped = len(visual.get("swapped", []))
                             mk.step("check", "done", f"Looked at {visual['checked']} shots: "
                                     + (f"swapped {swapped} that didn't fit" if swapped else "all of them fit"))
                         else:
                             mk.step("check", "skipped", "No shots to look at")
                         thumb_pick = visual.get("best_thumbnail")
+                        if thumb_pick is not None and 0 <= thumb_pick < len(film):  # its number among all shots
+                            thumb_pick = shots.index(film[thumb_pick])
+                        else:
+                            thumb_pick = None
                     except Exception as exc:
                         log.warning("AI visual check skipped (%s); using the footage as picked.", exc)
                         swapped = 0
                         try:  # no AI, but at least no shots too dark to see
                             swapped = visualcheck.replace_dark(
-                                shots=shots, requests=requests_, stock=stock, context=context,
+                                shots=film, requests=requests_, stock=stock, context=context,
                                 orientation="portrait" if height > width else "landscape",
                                 min_side=min(width, height), seed=seed, workdir=workdir, width=width, height=height)
                         except Exception as exc2:
@@ -926,10 +927,12 @@ class Pipeline:
                     mk.step("check", "skipped", "Demo mode" if opts.demo else "Off")
                 if footage["missing"]:
                     log.warning("%d of %d shots had no matching footage; using backgrounds there.",
-                                footage["missing"], len(shots))
+                                footage["missing"], len(film))
             else:
                 log.warning("No stock footage source available: using animated backgrounds.")
-                mk.step("footage", "skipped", "No footage key: animated backgrounds instead")
+                mk.step("footage", "skipped", "No footage key: animated backgrounds instead"
+                        + (f"; {len(explained)} scene{'s' if len(explained) > 1 else ''} explained in 3D"
+                           if explained else ""))
                 mk.step("check", "skipped", "No footage to check")
             if not reused:  # so a try that stops later can skip all of the above
                 self._save_plan(workdir, plan_key, seed, shots, footage, thumb_pick)
@@ -968,6 +971,10 @@ class Pipeline:
                 callouts = [] if animated else self._callouts(script, tokens, narration.scene_spans,
                                                                hook[0] if hook else 0.0,
                                                                ask[0] if ask else narration.duration)
+                # 3D explainer scenes have their own labels (also when this try reuses a stopped try's shots)
+                spans_3d = [narration.scene_spans[sh.scene] for sh in shots
+                            if sh.clip and sh.clip.provider == "anim" and not animated]
+                callouts = [c for c in callouts if not any(a <= c[0] < b for a, b in spans_3d)]
                 if callouts:
                     log.info("Numbers on screen: %s", ", ".join(c[2] for c in callouts))
                 ass_path = build_ass(tokens, workdir / "captions.ass", style=style, width=width, height=height,
@@ -1676,6 +1683,64 @@ class Pipeline:
         if made:
             log.info("Extra thumbnails for Test & compare: %s", ", ".join(p.name for p in made))
         return made
+
+    def _explain_in_3d(self, script: VideoScript, shots: list[Shot], workdir: Path, width: int, height: int,
+                       seed: int, slots: int) -> tuple[list[Shot], list[int]]:
+        """The scenes the script marks as 3D diagrams (up to `slots`, never the hook) become one Blender shot each,
+        spanning the scene's own shots, so the cuts and the voiceover stay in step. A scene Blender can't make keeps
+        its footage shots. Returns the new shot list and the scenes explained in 3D."""
+        from .anim_spec import DIAGRAMS, PROPS
+
+        wanted = []
+        for i, sc in enumerate(script.scenes):
+            motion = (sc.diagram or "").lower()
+            if i == 0 or motion in ("", "none") or motion not in DIAGRAMS:
+                continue
+            subject = (sc.diagram_subject or "").lower()
+            if subject not in PROPS:
+                log.info("Scene %d: 3D diagram of %r skipped (no 3D model of it); footage instead", i, subject)
+                continue
+            wanted.append(i)
+        wanted = wanted[:max(0, slots)]
+        if not wanted:
+            return shots, []
+        from . import blender_engine
+
+        ok, exe = blender_engine.available(self.cfg)
+        if not ok:
+            log.warning("%s The concept scenes use footage instead.", exe)
+            return shots, []
+        s = blender_engine.settings(self.cfg)
+        out_dir = workdir / "explain"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        done: list[int] = []
+        for n, i in enumerate(wanted):
+            mine = [k for k, sh in enumerate(shots) if sh.scene == i]
+            if not mine:
+                continue
+            first, last = mine[0], mine[-1]
+            start, end = shots[first].start, shots[last].end
+            frames = sum(shots[k].frames for k in mine)  # exactly the frames the footage shots had
+            sc = script.scenes[i]
+            second = (sc.diagram_second or "").lower()
+            spec = {"diagram": sc.diagram.lower(), "diagram_subject": sc.diagram_subject.lower(),
+                    "diagram_second": second if second in PROPS else "",
+                    "diagram_labels": [t for t in sc.diagram_labels if t.strip()][:3]}
+            self._step(f"Explaining scene {i + 1} in 3D ({n + 1} of {len(wanted)})", 0.27 + 0.03 * n / len(wanted))
+            try:
+                path = blender_engine.render_scene(exe, spec, frames, out_dir / f"explain_{i:03d}.mp4", width,
+                                                   height, seed, i, s)
+            except Exception as exc:  # noqa: BLE001 - footage it is, for this scene
+                log.warning("Scene %d couldn't be made in 3D (%s); footage instead.", i, str(exc).splitlines()[0])
+                continue
+            clip = Clip("anim", f"explain{i}", "", width, height, frames / FPS, path=path, kind="anim")
+            shot = Shot(start, end, frames, [f"3D: {spec['diagram']} {spec['diagram_subject']}"], i, clip=clip,
+                        offset=0.0)
+            shots = shots[:first] + [shot] + shots[last + 1:]
+            done.append(i)
+            log.info("Scene %d explained in 3D: %s %s%s", i, spec["diagram"], spec["diagram_subject"],
+                     f" + {spec['diagram_second']}" if spec["diagram_second"] else "")
+        return shots, done
 
     def _make_pictures(self, script: VideoScript, shots: list[Shot], workdir: Path, folder: Path, fmt: str,
                        thumb_pick: int | None) -> Path:

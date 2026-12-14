@@ -16,7 +16,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from . import variety
-from .anim_spec import ACTIONS, ANIM_RULES, MOODS, PROPS, SETTINGS
+from .anim_spec import ACTIONS, ANIM_RULES, DIAGRAMS, MOODS, PROPS, SETTINGS, explain_rules
 from .utils import TemporaryError, log
 
 # ---------------------------------------------------------------- data models
@@ -36,6 +36,11 @@ class Scene(BaseModel):
     others: int = 0
     rank: int = 0  # ranked-list videos: this scene introduces item #rank (0 = not a ranked item)
     rank_label: str = ""  # that item's short name, shown under the rank badge
+    # footage videos: a scene explained as a 3D diagram instead (anim_spec.explain_rules); "" = footage
+    diagram: str = ""
+    diagram_subject: str = ""
+    diagram_second: str = ""
+    diagram_labels: list[str] = []
 
 
 class VideoScript(BaseModel):
@@ -115,6 +120,16 @@ ANIM_SCRIPT_SCHEMA = _obj({**{k: v for k, v in SCRIPT_SCHEMA["properties"].items
                                "rank": {"type": "integer"},
                                "rank_label": _STR,
                            })}})
+
+# Footage videos that may explain up to a few scenes as 3D diagrams (anim_spec.explain_rules).
+EXPLAIN_SCRIPT_SCHEMA = _obj({**{k: v for k, v in SCRIPT_SCHEMA["properties"].items() if k != "scenes"},
+                              "scenes": {"type": "array", "items": _obj({
+                                  **SCRIPT_SCHEMA["properties"]["scenes"]["items"]["properties"],
+                                  "diagram": _enum(["none", *DIAGRAMS]),
+                                  "diagram_subject": _enum(["none", *PROPS]),
+                                  "diagram_second": _enum(["none", *PROPS]),
+                                  "diagram_labels": _STR_LIST,
+                              })}})
 
 TOPIC_SCHEMA = _obj({"topic": _STR, "angle": _STR})
 
@@ -866,11 +881,13 @@ No intro or outro."""
         return self.backend.research(prompt)
 
     def write_script(self, topic: str, angle: str, pillar: dict, fmt: str, notes: str,
-                     style: str = "footage") -> VideoScript:
-        """style "animated": a "what if" story drawn in code (anim_spec.ANIM_RULES); else narration over footage."""
+                     style: str = "footage", diagrams: int = 0) -> VideoScript:
+        """style "animated": a "what if" story drawn in code (anim_spec.ANIM_RULES); else narration over footage,
+        where up to `diagrams` scenes may explain a concept as a 3D diagram (anim_spec.explain_rules)."""
         ch = self.cfg["channel"]
         animated = style == "animated"
-        schema = ANIM_SCRIPT_SCHEMA if animated else SCRIPT_SCHEMA
+        diagrams = 0 if animated else max(0, int(diagrams))
+        schema = ANIM_SCRIPT_SCHEMA if animated else EXPLAIN_SCRIPT_SCHEMA if diagrams else SCRIPT_SCHEMA
         brief = format_brief(fmt, self.cfg, pillar)
         if fmt == "short":
             # This Short's own packaging (see TITLE_FORMS): never the same title form as the last Short, nor the
@@ -962,6 +979,8 @@ this video the metadata rules below change like this:
 
         if animated:
             structure += "\n\n" + ANIM_RULES
+        elif diagrams:
+            structure += "\n\n" + explain_rules(diagrams)
         prompt = f"""Write a video script.
 
 Topic: {topic}
@@ -1169,6 +1188,19 @@ def ai_tells(text: str) -> list[str]:
     return [t for t in AI_TELLS if re.search(rf"(?<![a-z]){re.escape(t)}(?![a-z])", low)]
 
 
+def _clean_diagram(scene: Scene, i: int) -> dict:
+    """A scene's 3D explainer marks, kept only when Blender can draw them (a known motion and 3D model, never the
+    hook); otherwise none, and the scene is filmed."""
+    motion = (scene.diagram or "").strip().lower()
+    subject = (scene.diagram_subject or "").strip().lower()
+    if i == 0 or motion not in DIAGRAMS or subject not in PROPS:
+        return {}
+    second = (scene.diagram_second or "").strip().lower()
+    labels = [" ".join(str(t).split()).upper()[:28] for t in scene.diagram_labels if str(t).strip()][:3]
+    return {"diagram": motion, "diagram_subject": subject, "diagram_second": second if second in PROPS else "",
+            "diagram_labels": labels}
+
+
 def clean_script(script: VideoScript, pillar: dict | None = None) -> VideoScript:
     fallback = (pillar or {}).get("fallback_visuals") or ["abstract background"]
     scenes: list[Scene] = []
@@ -1190,7 +1222,8 @@ def clean_script(script: VideoScript, pillar: dict | None = None) -> VideoScript
                             mood=scene.mood if scene.mood in MOODS else "",
                             props=[p for p in scene.props if p in PROPS][:2],
                             callout=" ".join(str(scene.callout or "").split())[:24] if i else "",
-                            others=max(0, min(2, int(scene.others or 0)))))
+                            others=max(0, min(2, int(scene.others or 0))),
+                            **_clean_diagram(scene, i)))
     if not scenes:
         raise RuntimeError("The script came back empty.")
     if sum(1 for s in scenes if s.rank) < 2:  # only real ranked lists get badges (a lone "#3" looks odd)
