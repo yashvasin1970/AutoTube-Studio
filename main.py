@@ -38,8 +38,7 @@ def cmd_make(args) -> int:
                 fmt=args.format, topic=args.topic if i == 0 else None, pillar=args.pillar,
                 upload=args.upload, privacy=args.privacy,
                 publish_at=_publish_at(args.publish_at) if args.publish_at else None, demo=args.demo,
-                script_path=args.script, style=args.style,
-                engine=getattr(args, "engine", None)))
+                script_path=args.script, style=args.style))
             print(f"\n[OK] {row.get('title')}\n  video:  {row.get('video_path')}")
             if row.get("youtube_id"):
                 print(f"  youtube: https://youtu.be/{row['youtube_id']}")
@@ -271,56 +270,8 @@ def cmd_doctor(args) -> int:
             line(cfg["voice"]["name"] in names, "Voice", cfg["voice"]["name"])
         except Exception as exc:
             line(False, "Edge voice service", f"unreachable ({exc})")
-    from autotube import blender_engine
-
-    exe = blender_engine.find_blender(cfg)
-    ver = blender_engine.version(cfg) if exe else None
-    line(bool(ver), "Blender (3D animation)", f"{ver} at {exe}" if ver else
-         f"found at {exe} but it didn't answer" if exe else
-         "not installed: 3D Shorts are drawn in 2D (get it free from blender.org)", required=False)
     print("\nReady." if ok else "\nFix the MISS items above, then run doctor again.")
     return 0 if ok else 1
-
-
-def cmd_blender_test(args) -> int:
-    """Renders one sample 3D scene with the blender: settings in config.yaml, to show that Blender works on this
-    PC and how long a second of video takes."""
-    import time
-
-    from autotube import blender_engine
-    from autotube.config import load_config
-    from autotube.utils import data_home
-
-    cfg = load_config()
-    exe = blender_engine.find_blender(cfg)
-    if not exe:
-        print("Blender isn't found. Install it from blender.org (Windows Installer), or set blender.path in "
-              "config.yaml to its blender.exe.")
-        return 1
-    s = blender_engine.settings(cfg)
-    print(f"{blender_engine.version(cfg) or 'Blender'} at {exe}")
-    print(f"Rendering a sample scene with {s['render_engine']} ({s['speed']} speed)... the first time can take a "
-          "minute or two while Blender gets ready.")
-    scene = {"setting": "space", "action": "point", "mood": "surprised", "props": ["black_hole", "galaxy"],
-             "callout": "10 BILLION", "others": 0}
-    out = data_home() / "blender_test" / "test.mp4"  # its work folder goes next to it
-    out.parent.mkdir(parents=True, exist_ok=True)
-    t0 = time.time()
-    try:  # one second of a real Short, at full size with your settings (not taken from the cache)
-        blender_engine.render_scene(exe, scene, 30, out, 1080, 1920, 1, 0, dict(s, cache=False))
-    except Exception as exc:
-        print(f"\nBlender couldn't render it:\n{exc}")
-        if s["render_engine"] == "eevee":
-            print("\nEEVEE needs a graphics card it can use. Set  render_engine: cycles  under blender: in "
-                  "config.yaml (slower, works on any PC) and run this again.")
-        return 1
-    took = time.time() - t0
-    print(f"\nWorks: 1 second of video in {took:.0f} s. Video: {out}")
-    print(f"A 45-second Short takes about {took * 45 / 60:.0f} minutes at these settings (less: this includes "
-          "Blender starting). Too slow? Set  speed: draft  under blender: in config.yaml.")
-    if os.name == "nt":
-        os.startfile(out)  # noqa: S606 - show the picture
-    return 0
 
 
 def cmd_backup(args) -> int:
@@ -448,9 +399,6 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--style", choices=["footage", "animated"],
                    help="Shorts only: footage = narration over real footage; animated = a drawn 'what if' story "
                         "(default: config). Long videos are always footage.")
-    m.add_argument("--engine", choices=["2d", "blender"],
-                   help="animated Shorts only: 2d = drawn in Python (default); blender = rendered in 3D with Blender "
-                        "(falls back to 2d if Blender is missing). Default: config.yaml")
     m.add_argument("--script", help="render an existing script.json (e.g. one you edited) instead of writing a new one")
     m.set_defaults(func=cmd_make)
 
@@ -506,8 +454,6 @@ def main(argv: list[str] | None = None) -> int:
     v.set_defaults(func=cmd_voices)
 
     sub.add_parser("doctor", help="check the setup").set_defaults(func=cmd_doctor)
-    sub.add_parser("blender-test", help="render one sample 3D scene to check Blender works on this PC"
-                   ).set_defaults(func=cmd_blender_test)
     sub.add_parser("backup", help="copy the video history into backup\\ (for another computer)"
                    ).set_defaults(func=cmd_backup)
     sub.add_parser("restore", help="new computer: bring the video history from backup\\"

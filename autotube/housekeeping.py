@@ -2,9 +2,8 @@
 already tidy (stopped videos' work folders, uploaded videos' local files, the voice and footage caches, old
 making-of pages):
 
-- Blender's cache of rendered 3D scenes: scenes not reused for `cleanup.blender_cache_days` days.
-- Blender's PNG frames left behind by a render that crashed or was cut off (an hour old or more): they are huge,
-  and only the finished mp4 of a scene is ever reused.
+- What the old Blender 3D engine left on disk (removed 14 Dec 2026): its cache of rendered scenes and the frames of
+  its renders. Nothing makes them any more, so they are deleted whatever their age.
 - Job logs older than `cleanup.log_days` days.
 - A size cap on everything under <data home>/cache (`cleanup.max_cache_gb`): over it, the least recently used
   files go first.
@@ -19,7 +18,7 @@ from pathlib import Path
 
 from .utils import data_home, log
 
-DEFAULTS = {"blender_cache_days": 14, "log_days": 30, "max_cache_gb": 15.0, "stray_frames_hours": 1.0}
+DEFAULTS = {"log_days": 30, "max_cache_gb": 15.0}
 
 
 def settings(cfg: dict | None) -> dict:
@@ -33,19 +32,12 @@ def _size(p: Path) -> int:
         return 0
 
 
-def stray_blender_frames(root: Path, hours: float) -> int:
-    """PNG frame folders a Blender render left behind (finished scenes delete their own)."""
-    removed, cutoff = 0, time.time() - hours * 3600
-    work = root / "work"
-    if not work.is_dir():
-        return 0
-    for frames in work.glob("*/anim/blender_*/frames"):
-        try:
-            newest = max([frames.stat().st_mtime] + [f.stat().st_mtime for f in frames.iterdir()])
-        except (OSError, ValueError):
-            continue
-        if newest < cutoff:
-            shutil.rmtree(frames, ignore_errors=True)
+def old_blender_files(root: Path) -> int:
+    """The Blender cache and the work folders of Blender renders (Blender isn't used any more)."""
+    removed = 0
+    for d in [root / "cache" / "blender", root / "blender_test", *(root / "work").glob("*/anim/blender_*")]:
+        if d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
             removed += 1
     return removed
 
@@ -98,15 +90,7 @@ def run(cfg: dict | None = None) -> dict:
     """Everything above. Returns what was removed."""
     s = settings(cfg)
     root = data_home()
-    out = {"stray_frames": stray_blender_frames(root, float(s["stray_frames_hours"])),
-           "logs": old_logs(root, float(s["log_days"]))}
-    try:
-        from . import blender_engine
-
-        out["blender_cache"] = blender_engine.prune_cache(int(s["blender_cache_days"]))
-    except Exception as exc:  # noqa: BLE001
-        log.debug("Blender cache not pruned: %s", exc)
-        out["blender_cache"] = 0
+    out = {"old_3d_files": old_blender_files(root), "logs": old_logs(root, float(s["log_days"]))}
     out["cache_files"], freed = cap_cache(root, float(s["max_cache_gb"]))
     out["cache_mb_freed"] = round(freed / 1024 ** 2)
     if any(out.values()):
