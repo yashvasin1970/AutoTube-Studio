@@ -881,9 +881,10 @@ D_LENS, D_DIST, D_LAYER = 35.0, 10.0, -1.3   # camera lens and final distance; l
 # the subject sits above the middle, clear of the captions (63% down) and of YouTube's buttons; the labels stack
 # above it. On a TV the labels are in columns on both sides, clear of the subtitles at the bottom.
 D_LAYOUT = {
-    True: dict(subject=(0.0, 0.14), diameter=1.04, labels=[(-0.5, 0.84), (0.5, 0.84), (0.0, 0.58)],
+    # vertical: the subject sits a little low and small so all three labels have clear sky above it
+    True: dict(subject=(0.0, 0.0), diameter=0.86, labels=[(-0.5, 0.82), (0.5, 0.82), (0.0, 0.52)],
                label_w=[0.92, 0.92, 1.5], label_size=0.13, wrap=11, ring=0.92,
-               compare=((-0.34, 0.14, 1.0), (0.62, 0.08, 0.34))),
+               compare=((-0.30, 0.0, 1.0), (0.60, -0.06, 0.34))),
     False: dict(subject=(0.0, 0.08), diameter=1.3, labels=[(-0.66, 0.55), (0.66, 0.30), (-0.66, -0.20)],
                 label_w=[0.62, 0.62, 0.62], label_size=0.17, wrap=13, ring=0.62, compare=((-0.22, 0.08, 1.0), (0.32, 0.0, 0.34))),
 }
