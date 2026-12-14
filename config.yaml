@@ -341,6 +341,9 @@ output:
   desktop_folder: "AutoTube Videos"   # finished videos are saved in this Desktop folder ("" = off)
   delete_uploaded_after_days: 3  # delete local video files once they've been on YouTube this long (0 = never)
 
+self_heal: true                  # AutoTube fixes what it can by itself (selfheal.py): a full disk, a missing
+                                 # package, a broken cached file, an unreadable config.yaml, a crashed autopilot
+
 cleanup:                         # freeing disk space by itself before each scheduled job (housekeeping.py)
   max_cache_gb: 15               # footage, voice and 3D-scene caches together; over this, the least used go first
   blender_cache_days: 14         # a rendered 3D scene not reused for this long is deleted

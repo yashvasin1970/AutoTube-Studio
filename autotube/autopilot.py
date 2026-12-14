@@ -322,7 +322,16 @@ def _default_execute(item: dict) -> bool | str:
         return True
     except Exception as exc:
         log.error("Autopilot job failed: %s", exc)
-        return BUSY if is_temporary_error(exc) else False
+        if is_temporary_error(exc):
+            return BUSY
+        try:  # fix what AutoTube can fix by itself (a full disk, a missing package, a broken cached file)
+            from . import selfheal
+
+            if selfheal.heal(exc, load_config()):
+                return BUSY  # fixed: the next tries come sooner, like after a temporary problem
+        except Exception as exc2:  # noqa: BLE001
+            log.warning("Self-heal skipped: %s", exc2)
+        return False
 
 
 def _online() -> bool:

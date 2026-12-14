@@ -52,17 +52,42 @@ def cmd_make(args) -> int:
 
 
 def cmd_autopilot(args) -> int:
-    from autotube.autopilot import RESTART, run_forever, start_new_version
+    import time
 
-    try:
-        # wait_for_lock: takes over from an autopilot switched on in AutoTube Studio.
-        # restart_on_update: AutoTube was updated (e.g. through OneDrive), so a fresh copy loads the new code.
-        if run_forever(wait_for_lock=True, restart_on_update=True,
-                       handover=getattr(args, "handover", False)) == RESTART:
-            start_new_version()
-    except KeyboardInterrupt:
-        print("Autopilot stopped.")
-    return 0
+    from autotube.autopilot import RESTART, run_forever, start_new_version
+    from autotube.utils import log
+
+    crashes: list[float] = []
+    handover = getattr(args, "handover", False)
+    while True:
+        try:
+            # wait_for_lock: takes over from an autopilot switched on in AutoTube Studio.
+            # restart_on_update: AutoTube was updated (e.g. through OneDrive), so a fresh copy loads the new code.
+            if run_forever(wait_for_lock=True, restart_on_update=True, handover=handover) == RESTART:
+                start_new_version()
+            return 0
+        except KeyboardInterrupt:
+            print("Autopilot stopped.")
+            return 0
+        except Exception as exc:  # self-heal: an unexpected crash doesn't leave the PC without its autopilot
+            from autotube import selfheal
+            from autotube.config import load_config
+
+            now = time.time()
+            crashes = [t for t in crashes if now - t < 3600] + [now]
+            log.exception("Autopilot crashed: %s", exc)
+            try:
+                cfg = load_config()
+            except Exception:  # noqa: BLE001
+                cfg = {}
+            if not selfheal.enabled(cfg) or len(crashes) >= 5:
+                log.error("Autopilot stopped after %d crashes in an hour; AutoTube Studio starts it again",
+                          len(crashes))
+                return 1
+            selfheal.heal(exc, cfg)
+            handover = False
+            log.info("Self-heal: starting the autopilot again in a minute")
+            time.sleep(60)
 
 
 def cmd_dashboard(args) -> int:

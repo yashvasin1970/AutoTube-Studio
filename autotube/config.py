@@ -63,13 +63,57 @@ def _merge(base: dict, override: dict) -> dict:
     return out
 
 
+def _last_good() -> Path:
+    from .utils import data_home
+
+    return data_home() / "config.last_good.yaml"
+
+
+def _read_settings(cfg_path: Path, last_good: bool) -> dict[str, Any]:
+    """config.yaml's settings. Self-heal: if the file can't be read (a typo, or OneDrive caught it half-written),
+    the last copy that could be read is used instead, so the autopilot keeps going; your file is left as it is.
+    Each good read is kept as that copy (in the data folder, outside OneDrive)."""
+    text = cfg_path.read_text(encoding="utf-8")
+    try:
+        user = yaml.safe_load(text) or {}
+        if not isinstance(user, dict):
+            raise yaml.YAMLError("config.yaml doesn't hold settings")
+    except yaml.YAMLError as exc:
+        backup = _last_good() if last_good else None
+        if backup is None or not backup.exists() or user_self_heal_off(text):
+            raise
+        from .utils import log
+
+        where = getattr(exc, "problem_mark", None)
+        log.warning("config.yaml can't be read (%s%s); using the last copy that could be read until it's fixed",
+                    str(getattr(exc, "problem", "") or exc).strip(), f", line {where.line + 1}" if where else "")
+        return yaml.safe_load(backup.read_text(encoding="utf-8")) or {}
+    if last_good:
+        try:
+            backup = _last_good()
+            if not backup.exists() or backup.read_text(encoding="utf-8") != text:
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                tmp = backup.with_name(backup.name + ".tmp")
+                tmp.write_text(text, encoding="utf-8")
+                tmp.replace(backup)
+        except OSError:
+            pass
+    return user
+
+
+def user_self_heal_off(text: str) -> bool:
+    """A broken config.yaml can't be parsed, so look for the switch as plain text."""
+    import re
+
+    return bool(re.search(r"^self_heal:\s*(false|no|off)\b", text, re.IGNORECASE | re.MULTILINE))
+
+
 def load_config(path: str | Path | None = None) -> dict[str, Any]:
     load_dotenv(ROOT / ".env", override=False)
     cfg_path = Path(path) if path else ROOT / "config.yaml"
     user: dict[str, Any] = {}
     if cfg_path.exists():
-        with open(cfg_path, "r", encoding="utf-8") as fh:
-            user = yaml.safe_load(fh) or {}
+        user = _read_settings(cfg_path, last_good=path is None)
     cfg = _merge(DEFAULTS, user)
     if not cfg["channel"].get("pillars"):
         cfg["channel"]["pillars"] = DEFAULTS["channel"]["pillars"]
