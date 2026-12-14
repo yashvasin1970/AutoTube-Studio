@@ -173,6 +173,13 @@ blender:
   parallel: 1                    # scenes rendered at the same time (1 with a single graphics card)
   timeout_per_scene: 900         # seconds before a scene is given up on (and drawn in 2D)
   fallback_to_2d: true           # false = a Blender failure fails the video instead
+  # Footage videos explain the concept nobody can film (a force, an orbit, a trajectory, a size) in a few 3D
+  # scenes; the rest stays real footage (user, 13 Dec 2026). The writer picks those scenes; each has the subject
+  # big, labels that pop in with lines to it, and one motion (arrows of gravity, an orbit, a stretch...).
+  # Without Blender, those scenes use footage like the others.
+  explainers: true
+  explainers_per_short: 2
+  explainers_per_long: 4
   thumbnail: true                # a 3D Short's cover is rendered as its own full-size, high-quality still
                                  # (one scene, no callout) instead of a frame grabbed from the video
   thumbnail_samples: 64          # its quality (one picture, so it can be much higher than the video's)
@@ -190,9 +197,6 @@ formats:
     animation_engine: 2d         # how animated Shorts are drawn: 2d = in Python (fast, no install) | blender = lit 3D
                                  # scenes rendered with Blender (see blender: below). A pillar's own animation_engine
                                  # overrides this; `main.py make --engine blender` overrides both for one video.
-    concepts_in_3d: true         # a Short that explains a concept (how/why something works, what happens if...)
-                                 # is animated in 3D with Blender, whatever its pillar; news and mission events
-                                 # keep real footage (user, 13 Dec 2026). Needs Blender: without it, drawn in 2D
     shot_seconds: 2.8            # how often the footage cuts
     hook_shot_seconds: 1.6       # faster cuts during the opening line, where most viewers decide to stay
     captions: "word_pop"         # big centered words with the spoken word highlighted
