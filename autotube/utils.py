@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
 import wave
 from pathlib import Path
@@ -274,14 +275,22 @@ def run(cmd: list[str], cwd: str | Path | None = None, input_text: str | None = 
 
 
 def run_ffmpeg(args: list[str], cwd: str | Path | None = None, total_seconds: float | None = None,
-               on_progress: Callable[[float], None] | None = None) -> None:
-    """Run ffmpeg; optionally report progress (0..1) parsed from -progress output."""
+               on_progress: Callable[[float], None] | None = None, timeout: float | None = None,
+               stall_seconds: float | None = None) -> None:
+    """Run ffmpeg; optionally report progress (0..1) parsed from -progress output.
+
+    timeout: stop it after this many seconds. stall_seconds (with progress): stop it when its output time
+    hasn't moved for this long. Either way it raises RuntimeError, so a caller's fallback still runs: a broken
+    clip looped with -stream_loop -1 once kept ffmpeg busy forever and the render never finished."""
     cmd = [find_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y"]
     if on_progress and total_seconds:
         cmd += ["-progress", "pipe:1", "-nostats"]
     cmd += args
     if not (on_progress and total_seconds):
-        run(cmd, cwd=cwd)
+        try:
+            run(cmd, cwd=cwd, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"ffmpeg was still running after {timeout:.0f} s, so it was stopped") from None
         return
     proc = subprocess.Popen(
         cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -291,16 +300,42 @@ def run_ffmpeg(args: list[str], cwd: str | Path | None = None, total_seconds: fl
     err_lines: list[str] = []
     reader = threading.Thread(target=lambda: err_lines.extend(proc.stderr), daemon=True)
     reader.start()
+    started = last_move = time.monotonic()
+    last_secs = -1.0
+    finished = threading.Event()
+    why: list[str] = []
+
+    def watchdog() -> None:  # the stdout loop below blocks while ffmpeg is silent, so watch from here
+        while not finished.wait(5):
+            now = time.monotonic()
+            if timeout and now - started > timeout:
+                why.append(f"was still running after {timeout:.0f} s")
+            elif stall_seconds and now - last_move > stall_seconds:
+                why.append(f"made no progress for {stall_seconds:.0f} s")
+            else:
+                continue
+            proc.kill()
+            return
+
+    guard = threading.Thread(target=watchdog, daemon=True)
+    guard.start()
     assert proc.stdout is not None
-    for line in proc.stdout:
-        if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
-            try:
-                secs = int(line.split("=", 1)[1]) / 1_000_000
+    try:
+        for line in proc.stdout:
+            if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+                try:
+                    secs = int(line.split("=", 1)[1]) / 1_000_000
+                except ValueError:
+                    continue
+                if secs > last_secs:
+                    last_secs, last_move = secs, time.monotonic()
                 on_progress(max(0.0, min(1.0, secs / total_seconds)))
-            except ValueError:
-                pass
-    proc.wait()
+        proc.wait()
+    finally:
+        finished.set()
     reader.join(timeout=5)
+    if why and proc.returncode != 0:  # (a run that finished just as the watchdog fired still counts)
+        raise RuntimeError(f"ffmpeg {why[0]}, so it was stopped")
     if proc.returncode != 0:
         tail = "".join(err_lines[-25:]).strip()
         raise RuntimeError(f"ffmpeg failed (exit {proc.returncode}):\n{tail}")
