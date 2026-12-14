@@ -31,7 +31,7 @@ channel:
       short_seconds: 40
       follow_text: "Follow for cosmic mysteries"
       weight: 1
-      short_style: animated        # drawn (or Blender 3D) "what if" stories: nobody can film a black hole up close
+      short_style: animated        # drawn "what if" stories: nobody can film a black hole up close
       series: "Cosmic Mysteries"
       playlist_title: "Cosmic Mysteries & Astronomy"
       playlist_description: "Black holes, strange worlds, galaxies and the biggest questions in astronomy."
@@ -157,26 +157,6 @@ quality:
   repeat_threshold: 0.6          # 0-1: how alike two topics may be (lower = stricter)
   repeat_lookback: 150           # how many past videos are compared
 
-# Optional 3D engine for animated Shorts (formats.short.animation_engine: blender). Same scripts, same story: each
-# scene is built in 3D and rendered by Blender (free from blender.org), then joined with the voice, captions and
-# music as usual. If Blender is missing or a scene fails, that scene is drawn by the 2D engine instead.
-blender:
-  path: ""                       # blender.exe; empty = found automatically (PATH, then C:\Program Files\Blender Foundation)
-  speed: balanced                # draft = quick preview (flat look, half size, on twos) | balanced | best (more samples)
-  # The four below override the speed preset one by one; leave them out to use the preset's own values.
-  # render_engine: eevee         # eevee = fast, needs a graphics card | cycles = slower, any PC | workbench = flat
-  # samples: 16                  # quality per frame (eevee 16-32 is plenty; cycles 32-64 with denoising)
-  # scale: 1.0                   # render at this fraction of the video size and upscale (0.5 = about 4x faster)
-  # on_twos: false               # true = render every other frame, each shown twice: half the time, cartoon motion
-  gpu: true                      # cycles uses the graphics card when there is one (OptiX, CUDA, HIP, Metal)
-  cache: true                    # a scene rendered before with the same settings is reused instantly (retries)
-  parallel: 1                    # scenes rendered at the same time (1 with a single graphics card)
-  timeout_per_scene: 900         # seconds before a scene is given up on (and drawn in 2D)
-  fallback_to_2d: true           # false = a Blender failure fails the video instead
-  thumbnail: true                # a 3D Short's cover is rendered as its own full-size, high-quality still
-                                 # (one scene, no callout) instead of a frame grabbed from the video
-  thumbnail_samples: 64          # its quality (one picture, so it can be much higher than the video's)
-
 formats:
   short:
     width: 1080
@@ -187,9 +167,6 @@ formats:
                                  # (each pillar's short_style overrides this)
                                  # (shadow figure, illustrated scenes; free, made on this PC). Shorts switched to
                                  # animated on 25 Nov 2026 at the user's request; long videos stay footage.
-    animation_engine: 2d         # how animated Shorts are drawn: 2d = in Python (fast, no install) | blender = lit 3D
-                                 # scenes rendered with Blender (see blender: below). A pillar's own animation_engine
-                                 # overrides this; `main.py make --engine blender` overrides both for one video.
     shot_seconds: 2.8            # how often the footage cuts
     hook_shot_seconds: 1.6       # faster cuts during the opening line, where most viewers decide to stay
     captions: "word_pop"         # big centered words with the spoken word highlighted
@@ -342,10 +319,8 @@ output:
   delete_uploaded_after_days: 3  # delete local video files once they've been on YouTube this long (0 = never)
 
 cleanup:                         # freeing disk space by itself before each scheduled job (housekeeping.py)
-  max_cache_gb: 15               # footage, voice and 3D-scene caches together; over this, the least used go first
-  blender_cache_days: 14         # a rendered 3D scene not reused for this long is deleted
+  max_cache_gb: 15               # footage and voice caches together; over this, the least used go first
   log_days: 30                   # job logs older than this are deleted
-  stray_frames_hours: 1          # PNG frames left by a 3D render that crashed are deleted after this long
 
 # The AutoTube phone app (Android): see the live progress, the videos and Coming up on your phone, even when the
 # PC is off, and add topics, pause or upload from there. Build it with `autotube phone-app` (needs the Android SDK

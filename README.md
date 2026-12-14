@@ -80,7 +80,6 @@ Run these from this folder (`autotube.bat` uses the app's own Python):
 | `autotube make -f short -n 3` | Make three Shorts in a row |
 | `autotube make -f short --upload --publish-at "2026-11-20 18:00"` | Upload now, go public at that local time |
 | `autotube schedule 21 22 23 --times 12:00,19:00` | Upload library videos #21–23, set to go public at those times, one slot after another from tomorrow |
-| `autotube make -f short --style animated --engine blender` | Make an animated Short rendered in 3D with Blender (see below) |
 | `autotube make -f short --demo` | Test the pipeline with the built-in sample script (no AI key) |
 | `autotube make -f short --script "output\<folder>\script.json"` | Render a saved script again, for example after you edited the wording in Notepad |
 | `autotube learn` | Study your channel's videos and views. New topics and scripts then follow what your audience watches (also refreshed weekly on its own) |
@@ -235,23 +234,6 @@ A channel check rated the channel 69/100 "looks mass produced": every thumbnail 
 - **Openings** rotate between six styles (the object itself, a scene, a myth, a number, a person, a question) and **story shapes** between five (the mid-video turn, problem then fix, myth then reality, second by second, follow one object), neither repeated within the last two Shorts. The question is made clear in the first 10 seconds in new words, never the title read out again. Animated Shorts keep their own "what if" structure and only get the title form.
 - **Long videos** no longer ask viewers to subscribe; they end on the payoff and one question for the comments.
 - Only you can fix the rest of the report: your own voice instead of the AI one, a person on screen or a named creator, and the channel description.
-
-## 3D animated Shorts with Blender (optional)
-
-Animated Shorts can be drawn two ways. Both use the same script, so you can switch at any time:
-
-| Engine | How it looks | Needs |
-|---|---|---|
-| `2d` (default) | The flat shadow figure in drawn 2D scenes | Nothing extra |
-| `blender` | The same figure in lit 3D scenes, with 3D icons, an extruded callout and a slow camera move | [Blender](https://www.blender.org/download/) (free), version 4.2 or newer |
-
-1. Install Blender. AutoTube finds it in `C:\Program Files\Blender Foundation` on its own. If it's somewhere else, set `blender.path` in `config.yaml`.
-2. Try one video: `autotube make -f short --style animated --engine blender --no-upload`.
-3. If you like it, set `formats.short.animation_engine: blender` in `config.yaml` (or `animation_engine: blender` on a single pillar).
-
-**Check Blender after installing it:** `python main.py doctor` shows the Blender it found, and `python main.py blender-test` renders one second of a sample 3D scene with your settings, plays it, and says how long a Short would take. If it says EEVEE can't run, set `render_engine: cycles` under `blender:`.
-
-The `blender:` settings in `config.yaml` control speed and quality. `speed: draft` gives a quick, flat-looking preview; `balanced` (the default) and `best` use EEVEE, which is quick on a graphics card. `render_engine: cycles` works on any PC but is slower (it uses the graphics card when there is one). `on_twos: true` renders every other frame for half the time, and `scale: 0.5` renders at half size, about 4× faster. A scene that was rendered before with the same settings (for example when a stopped video is tried again) is reused from a cache instead of rendered again. If Blender is missing or a scene fails, that scene is drawn in 2D instead, so a video is never lost. The making-of shows how many scenes were 3D and how many were 2D.
 
 ## Customize (`config.yaml`)
 
