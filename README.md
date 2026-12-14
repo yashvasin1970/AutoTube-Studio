@@ -69,6 +69,15 @@ Your video history comes from the `backup` folder. The autopilot keeps that copy
 
 The Studio window stays open and its page reloads itself. To turn this off, set `autopilot.restart_on_update: false` in `config.yaml`.
 
+**It fixes itself.** When something goes wrong that AutoTube can fix on its own, it fixes it and tries again, without waiting for you (`self_heal` in `config.yaml`):
+- **The disk is full:** it deletes old work folders of stopped videos and the least-used half of the footage and voice cache, then makes the video again.
+- **A Python package is missing** (often right after an update): it installs `requirements.txt` again. An update that needs a new package gets it installed before it loads.
+- **A cached clip, picture or voice file is broken** (cut off by a crash, a full disk or OneDrive): it deletes it, so the next try downloads or records it again.
+- **`config.yaml` can't be read** (a typo, or OneDrive caught it half-written): it uses the last copy that could be read and logs a warning until you fix the file. Your file itself is never changed.
+- **The autopilot crashes:** it starts itself again a minute later. After 5 crashes in an hour it stops, and AutoTube Studio starts it again when it opens.
+
+A video fixed this way gets its next tries sooner, like one that failed because the AI was busy. Nothing here touches a finished video, the history or your settings. To turn it off, set `self_heal: false`.
+
 ## Command line
 
 Run these from this folder (`autotube.bat` uses the app's own Python):

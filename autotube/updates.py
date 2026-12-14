@@ -64,6 +64,16 @@ def loads_ok(root: Path | None = None) -> tuple[bool, str]:
     return False, lines[-1] if lines else f"exit code {res.returncode}"
 
 
+def self_heal_on() -> bool:
+    """self_heal in config.yaml (on unless it says false)."""
+    try:
+        from .config import load_config
+
+        return bool(load_config().get("self_heal", True))
+    except Exception:  # noqa: BLE001 - a config that can't be read doesn't stop a repair
+        return True
+
+
 def enabled(cfg: dict) -> bool:
     return bool((cfg.get("autopilot") or {}).get("restart_on_update", True))
 
@@ -93,6 +103,12 @@ class Watcher:
             return False
         if stamp not in self._verdict:
             ok, why = loads_ok(self.root)
+            if not ok and "No module named" in why and self_heal_on():
+                from . import selfheal  # the new version needs a package this PC doesn't have yet
+
+                log.info("AutoTube was updated and needs a package this PC doesn't have (%s); installing it", why)
+                if selfheal.install_requirements(self.root, force=True):
+                    ok, why = loads_ok(self.root)
             self._verdict[stamp] = ok
             if not ok:
                 log.warning("AutoTube was updated, but the new version doesn't load on this PC (%s); "
