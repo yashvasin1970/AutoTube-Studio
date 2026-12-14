@@ -38,7 +38,8 @@ def cmd_make(args) -> int:
                 fmt=args.format, topic=args.topic if i == 0 else None, pillar=args.pillar,
                 upload=args.upload, privacy=args.privacy,
                 publish_at=_publish_at(args.publish_at) if args.publish_at else None, demo=args.demo,
-                script_path=args.script, style=args.style))
+                script_path=args.script, style=args.style,
+                engine=getattr(args, "engine", None)))
             print(f"\n[OK] {row.get('title')}\n  video:  {row.get('video_path')}")
             if row.get("youtube_id"):
                 print(f"  youtube: https://youtu.be/{row['youtube_id']}")
@@ -399,6 +400,9 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--style", choices=["footage", "animated"],
                    help="Shorts only: footage = narration over real footage; animated = a drawn 'what if' story "
                         "(default: config). Long videos are always footage.")
+    m.add_argument("--engine", choices=["2d", "blender"],
+                   help="animated Shorts only: 2d = drawn in Python (default); blender = rendered in 3D with Blender "
+                        "(falls back to 2d if Blender is missing). Default: config.yaml")
     m.add_argument("--script", help="render an existing script.json (e.g. one you edited) instead of writing a new one")
     m.set_defaults(func=cmd_make)
 

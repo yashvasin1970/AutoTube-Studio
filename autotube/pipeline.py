@@ -259,6 +259,7 @@ class JobOptions:
     origin: str = ""                 # "autopilot" or "you", shown in the studio's making-of
     style: str | None = None         # Shorts: "footage" or "animated" (a drawn "what if" story); None = config.
                                      # Long videos are always footage.
+    engine: str | None = None        # animated Shorts: "2d" (drawn in Python) or "blender" (3D); None = config
 
 
 CATCH_UP_BEHIND_DAYS = 1  # upload.*_catch_up_times are used while the next free normal time is further off than this
@@ -784,13 +785,36 @@ class Pipeline:
             reused = None if animated else self._load_plan(workdir, plan_key)
             if animated:  # a drawn "what if" story: every scene is drawn, nothing is searched for
                 from . import animate  # needs numpy: only loaded for animated videos
+                from . import blender_engine
 
                 spans = narration.scene_spans
                 specs = [s.model_dump() for s in script.scenes]
-                self._step("Drawing the animation", 0.27)
-                paths = animate.render_scenes(
-                    specs, spans, workdir, width, height, seed,
-                    on_progress=lambda p, msg: self._step(msg, 0.27 + 0.1 * p))
+                engine = blender_engine.choose_engine(self.cfg, pillar, opts.engine)
+                engine_note = ""
+                self._blender_still = None  # how this video's cover is rendered in 3D, if it is
+                if engine == "blender":
+                    self._step("Rendering the animation in 3D (Blender)", 0.27)
+                    paths, rep = blender_engine.render_scenes(
+                        specs, spans, workdir, width, height, seed, self.cfg,
+                        on_progress=lambda p, msg: self._step(msg, 0.27 + 0.1 * p))
+                    if rep["engine"] == "2d":
+                        engine_note = " in 2D (Blender: " + rep["reason"][:80] + ")"
+                    elif rep["fallback"]:
+                        engine_note = f" ({rep['blender']} in 3D, {rep['fallback']} in 2D)"
+                    else:
+                        engine_note = " in 3D with Blender"
+                    mk.set(engine=rep["engine"])
+                    if rep["blender"] and blender_engine.settings(self.cfg)["thumbnail"]:
+                        def still(i: int, size: tuple[int, int], out: Path, specs=specs, spans=spans, seed=seed):
+                            frames = max(1, round(spans[i][1] * FPS) - round(spans[i][0] * FPS))
+                            return blender_engine.render_still(specs[i], frames, out, *size, seed, i, self.cfg)
+
+                        self._blender_still = still
+                else:
+                    self._step("Drawing the animation", 0.27)
+                    paths = animate.render_scenes(
+                        specs, spans, workdir, width, height, seed,
+                        on_progress=lambda p, msg: self._step(msg, 0.27 + 0.1 * p))
                 shots = []
                 for i, ((a, b), path) in enumerate(zip(spans, paths)):
                     frames = max(1, round(b * FPS) - round(a * FPS))
@@ -801,7 +825,7 @@ class Pipeline:
                 sfx_path = animate.make_sfx(specs, spans, narration.duration, workdir / "sfx.wav")
                 footage = {"score": 1.0, "shots": len(shots), "good": len(shots), "subject_needed": 0,
                            "subject_shown": 0, "missing": 0, "animated": True}
-                mk.step("footage", "done", f"Drew {len(shots)} animated scenes")
+                mk.step("footage", "done", f"Drew {len(shots)} animated scenes{engine_note}")
                 mk.step("check", "skipped", "Drawn by AutoTube: nothing to check")
             elif reused:  # the stopped try already found and AI-checked the footage for this exact voiceover
                 shots, footage, thumb_pick, seed = reused
@@ -1354,7 +1378,7 @@ class Pipeline:
         return len(stale)
 
     def housekeeping(self) -> dict:
-        """Old logs, leftover 3D files and the cache size cap (housekeeping.py)."""
+        """Blender's cache and stray frames, old logs, and the cache size cap (housekeeping.py)."""
         from . import housekeeping
 
         return housekeeping.run(self.cfg)
@@ -1653,6 +1677,13 @@ class Pipeline:
         clip = shots[pick].clip
         # A photo is sharper as itself than as a frame of its moving shot: use it when it fits the cover's shape.
         photo = clip.path if clip and clip.kind == "image" and clip.path and Path(clip.path).exists() else None
+        still = getattr(self, "_blender_still", None)
+        if still and clip and clip.kind == "anim":  # a 3D Short: its cover is a full-quality render of the scene
+            try:
+                log.info("Rendering the thumbnail in 3D (Blender)")
+                photo = still(pick, thumb_size, workdir / "thumb_3d.png")
+            except Exception as exc:  # a frame of the video does too
+                log.warning("Couldn't render the 3D thumbnail, using a frame of the video: %s", exc)
         fits = photo and (clip.width >= clip.height) == (fmt == "long")
         frame = photo if fits else grab_frame(shot_file, at, workdir / "frame.jpg", *thumb_size)
         sides = self._versus_pictures(script, shots, workdir, thumb_size)
