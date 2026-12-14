@@ -120,6 +120,11 @@ SHOT_COLOUR = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries",
 # even out the loud and quiet words so the narration sounds punchy rather than flat.
 VOICE_POLISH = ("highpass=f=80,equalizer=f=180:t=q:w=1:g=1.5,equalizer=f=3200:t=q:w=1.2:g=3,"
                 "acompressor=threshold=0.1:ratio=3:attack=5:release=120:makeup=1.5")
+# Time limits, so one bad clip can't hold the whole video at "Rendering" forever. A normal shot takes seconds to
+# a minute; past the limit the shot falls back to a plain background like any other clip that fails.
+SHOT_TIMEOUT = 120         # seconds, plus SHOT_TIMEOUT_PER_SECOND for each second of the shot
+SHOT_TIMEOUT_PER_SECOND = 30
+FINAL_STALL_SECONDS = 300  # the final encode is stopped when it makes no progress for this long
 VOICE_TOLERANCE = 0.3  # seconds of sound a finished video may lack (encoder padding) before it counts as broken
 
 
@@ -313,12 +318,13 @@ def _render_shot(shot: Shot, out: Path, width: int, height: int, seed: int) -> N
     args += ["-frames:v", str(shot.frames), "-an", *video_codec(18, "veryfast"), "-pix_fmt", "yuv420p",
              "-r", str(FPS), *SHOT_COLOUR, str(out)]
     try:
-        run_ffmpeg(args)
-    except RuntimeError:
+        run_ffmpeg(args, timeout=SHOT_TIMEOUT + SHOT_TIMEOUT_PER_SECOND * needed)
+    except RuntimeError as exc:
         if not (shot.clip and shot.clip.path):
             raise
         # A broken/odd clip should not kill the whole video: use a gradient instead.
-        log.warning("Clip %s failed to render; using a background instead.", shot.clip.key)
+        log.warning("Clip %s failed to render (%s); using a background instead.", shot.clip.key,
+                    str(exc).splitlines()[0])
         shot.clip = None
         _render_shot(shot, out, width, height, seed)
 
@@ -448,7 +454,7 @@ def render_video(*, shots: list[Shot], workdir: Path, narration_wav: Path, total
     pause.wait_if_paused(lambda: progress(0.6, "Paused before the final encode. Press Resume to carry on."))
     log.info("Final encode with captions and audio mix")
     for attempt in (1, 2):
-        run_ffmpeg(args, cwd=workdir, total_seconds=total,
+        run_ffmpeg(args, cwd=workdir, total_seconds=total, stall_seconds=FINAL_STALL_SECONDS,
                    on_progress=lambda p: progress(0.6 + 0.4 * p, "Encoding final video"))
         missing = total - audio_seconds(out_path)  # never upload a video whose voice lost a piece
         if missing <= VOICE_TOLERANCE:
