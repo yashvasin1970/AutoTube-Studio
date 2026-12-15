@@ -344,6 +344,18 @@ output:
 self_heal: true                  # AutoTube fixes what it can by itself (selfheal.py): a full disk, a missing
                                  # package, a broken cached file, an unreadable config.yaml, a crashed autopilot
 
+updates:                         # AutoTube updates itself from GitHub, between videos (ghupdate.py)
+  from_github: true              # false: only Update AutoTube.bat updates it
+  check_hours: 6                 # how often it asks GitHub for a new version
+  repo: yashvasin1970/AutoTube-Studio
+  branch: main
+
+youtube_skills:                  # the YouTube skills in .claude/skills, used on every video (ytskills.py)
+  enabled: true
+  humanize: true                 # yt-human: takes AI tells out of the narration, description and post
+  fix_titles: true               # yt-title: a title YouTube would refuse, or a phone cuts off, gets a better one
+  fix_description: true          # yt-seo: description, chapters, hashtags and tags kept to YouTube's rules
+
 cleanup:                         # freeing disk space by itself before each scheduled job (housekeeping.py)
   max_cache_gb: 15               # footage, voice and 3D-scene caches together; over this, the least used go first
   blender_cache_days: 14         # a rendered 3D scene not reused for this long is deleted

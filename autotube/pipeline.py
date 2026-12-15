@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import computers, history, insights, pause, scriptcheck, transfer, uploader, variety, visualcheck, wikimedia
+from . import (computers, history, insights, pause, scriptcheck, transfer, uploader, variety, visualcheck, wikimedia,
+               ytskills)
 from .captions import align, build_ass
 from .config import load_config, resolve
 from .demo import demo_script
@@ -732,10 +733,21 @@ class Pipeline:
                 animated = style == "animated"
             if fmt == "short":
                 log.info("Style: %s", "animated (drawn)" if animated else "real footage")
+            # the YouTube skills (.claude/skills): yt-human takes the AI tells out before the voice is recorded
+            human_score, human_fixes = None, []
+            try:
+                script, human_fixes = ytskills.humanize_script(script, self.cfg)
+                human_score = ytskills.score("\n".join(s.narration for s in script.scenes))
+                if human_score:
+                    mk.set(humanizer=human_score)
+            except Exception as exc:  # a check that can't run must not stop a video
+                log.warning("Couldn't run the YouTube skills on the script: %s", exc)
             log.info("Script: %r, %d scenes, %d words", script.title, len(script.scenes), script.word_count())
             mk.set(title=script.title, ranking_title=script.ranking_title, words=script.word_count(),
                    scenes=[{"text": s.narration, "rank": s.rank, "label": s.rank_label} for s in script.scenes])
-            mk.step("script", "done", f"{len(script.scenes)} scenes, {script.word_count()} words")
+            mk.step("script", "done", f"{len(script.scenes)} scenes, {script.word_count()} words"
+                    + (f" · yt-human: {len(human_fixes)} AI tells taken out" if human_fixes else "")
+                    + (f" · reads human: {human_score['verdict']}" if human_score else ""))
             if fact_report is None:
                 mk.step("factcheck", "skipped", "Off" if not scriptcheck.settings(self.cfg)["fact_check"] else
                         "A saved script: not checked again" if (earlier or opts.script_path) else "Demo mode")
@@ -750,7 +762,7 @@ class Pipeline:
             (folder / "script.json").write_text(json.dumps({
                 "topic": topic, "angle": angle, "pillar": pillar["name"], "format": fmt,
                 "script": script.model_dump(), "sources": sources, "research_notes": notes,
-                "fact_check": fact_report, "drafts": draft_scores,
+                "fact_check": fact_report, "drafts": draft_scores, "humanizer": human_score,
             }, indent=2, ensure_ascii=False), encoding="utf-8")
             history.update(vid, title=script.title, folder=str(folder))
 
@@ -1033,6 +1045,15 @@ class Pipeline:
             if series_label:  # "India's War Machines #14" opens the description (the badge shows it on screen)
                 meta["series"] = series_label
                 meta["description"] = f"{series_label}\n\n{meta['description']}"
+            try:  # the YouTube skills: yt-title and yt-seo check the title, description and tags YouTube gets
+                skills_report = ytskills.check_metadata(meta, script.title_options, narration.duration, self.cfg)
+                if skills_report["notes"]:
+                    meta["youtube_skills"] = skills_report["notes"]
+                    mk.set(youtube_skills=skills_report["notes"])
+                meta["title_options"] = [t for t in dict.fromkeys([script.title, *script.title_options])
+                                         if t.strip() and t.strip() != meta["title"]][:4]
+            except Exception as exc:
+                log.warning("Couldn't run the YouTube skills on the title and description: %s", exc)
             if fmt == "short":  # the long video to link as this Short's "Related video" (set in YouTube)
                 meta["related_video"] = related_long_video(f"{script.title} {topic or ''}", pillar["name"])
             (folder / "metadata.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -1040,7 +1061,10 @@ class Pipeline:
             history.update(vid, status="rendered", video_path=str(final), thumbnail_path=str(thumb),
                            duration=round(narration.duration, 2), title=meta["title"])
             mk.set(title=meta["title"], thumbnail=True)
-            mk.step("thumbnail", "done", f'Text: "{script.thumbnail_text}"' if script.thumbnail_text else None)
+            skills_note = "; ".join(meta.get("youtube_skills") or [])
+            mk.step("thumbnail", "done", "; ".join(n for n in (
+                f'Text: "{script.thumbnail_text}"' if script.thumbnail_text else "",
+                f"YouTube skills: {skills_note}" if skills_note else "") if n) or None)
             try:
                 if self.write_post(vid):
                     log.info("Channel post ready (post.txt and post.jpg)")
