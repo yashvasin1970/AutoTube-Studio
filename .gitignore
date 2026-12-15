@@ -14,8 +14,9 @@ topics-backup*.txt
 assets/music/*
 !assets/music/.gitkeep
 
-# Local tool and Python files
-.claude/
+# Local tool and Python files (the YouTube skills in .claude/skills are shared)
+.claude/*
+!.claude/skills/
 __pycache__/
 *.pyc
 .venv/
