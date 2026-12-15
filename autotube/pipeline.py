@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import (computers, history, insights, pause, scriptcheck, transfer, uploader, variety, visualcheck, wikimedia,
-               ytskills)
+from . import (computers, history, insights, jobwatch, pause, scriptcheck, transfer, uploader, variety, visualcheck,
+               wikimedia, ytskills)
 from .captions import align, build_ass
 from .config import load_config, resolve
 from .demo import demo_script
@@ -277,6 +277,7 @@ class Pipeline:
     # ---------------------------------------------------------------- helpers
 
     def _report(self, msg: str, frac: float) -> None:
+        jobwatch.beat(msg)  # a sign of life for the stuck-video watch (jobwatch.py)
         self.progress(msg, frac)
         if self._mk:
             self._mk.progress(msg, frac)

@@ -113,8 +113,9 @@ def _autopilot_thread(stop: threading.Event) -> None:
         if result["ok"]:
             return True
         return BUSY if is_temporary_error(result.get("error")) else False
-    try:
-        run_forever(stop=stop, execute=execute, status=autopilot)
+    try:  # a stuck video: AutoTube Studio (the desktop app) restarts itself to free it
+        run_forever(stop=stop, execute=execute, status=autopilot,
+                    on_stuck=(lambda: _restart_studio("to free a stuck video")) if _restarts["on"] else None)
     except Exception as exc:
         autopilot["error"] = str(exc)
         log.error("Autopilot stopped: %s", exc)
@@ -880,6 +881,21 @@ def _busy() -> bool:
                 or youtube["connecting"])
 
 
+_restarts = {"on": False}  # this Studio may restart itself (the desktop app)
+
+
+def _restart_studio(why: str) -> None:
+    """Start a fresh AutoTube Studio (same window, Autopilot switch as it was) and end this one."""
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    exe = pythonw if pythonw.exists() else Path(sys.executable)
+    cmd = [str(exe), str(Path(__file__).resolve().parent.parent / "main.py"), "app", "--reopen"]
+    if autopilot["on"]:
+        cmd.append("--autopilot-on")
+    log.info("AutoTube Studio: restarting %s", why)
+    _spawn_detached(cmd)
+    os._exit(0)  # the new copy takes the port and the open window's page reconnects to it
+
+
 def _restart_when_updated(check_seconds: float) -> None:
     """Desktop app: AutoTube was updated (through OneDrive, or by Claude), so restart AutoTube Studio to load
     the new version, the same way the background autopilot does (see updates.py). Only while nothing is
@@ -894,14 +910,7 @@ def _restart_when_updated(check_seconds: float) -> None:
             window_open = time.monotonic() - _activity["last"] < 90
             if not (window_open or autopilot["on"]):
                 continue
-            pythonw = Path(sys.executable).with_name("pythonw.exe")
-            exe = pythonw if pythonw.exists() else Path(sys.executable)
-            cmd = [str(exe), str(Path(__file__).resolve().parent.parent / "main.py"), "app", "--reopen"]
-            if autopilot["on"]:
-                cmd.append("--autopilot-on")
-            log.info("AutoTube Studio: restarting to load the new version of AutoTube (nothing is being made)")
-            _spawn_detached(cmd)
-            os._exit(0)  # the new copy takes the port and the open window's page reconnects to it
+            _restart_studio("to load the new version of AutoTube (nothing is being made)")
         except Exception as exc:
             log.warning("Couldn't check for a new version of AutoTube: %s", exc)
 
@@ -917,6 +926,7 @@ def serve(port: int = 8765, open_browser: bool = True, idle_exit: float | None =
     url = f"http://127.0.0.1:{port}"
     log.info("Dashboard running at %s%s", url, "" if idle_exit else " (Ctrl+C to stop)")
     logging.getLogger("werkzeug").setLevel(logging.WARNING)  # no log line for every poll of the page
+    _restarts["on"] = restart_on_update  # the desktop app: may restart itself (a new version, a stuck video)
     if autopilot_on:
         _start_autopilot()
     if idle_exit:

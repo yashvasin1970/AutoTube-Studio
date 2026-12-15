@@ -324,6 +324,9 @@ autopilot:
   # the internet down), keep trying (after 20, 30, 45 minutes, then every hour) for up to this many
   # hours. 0 = just the one retry above.
   busy_retry_hours: 4
+  # A video that makes no progress for this many minutes is stuck: AutoTube notes where (in the log), stops it
+  # and tries it again later, like any failed video (jobwatch.py). 0 = never.
+  stuck_minutes: 45
   # Make up videos missed while the PC was off, asleep or signed out, up to this many hours later
   # (oldest first, one after another). 0 = don't (a slot is still made if the PC is back within 2 hours).
   catch_up_hours: 24

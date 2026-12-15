@@ -73,6 +73,8 @@ The Studio window stays open and its page reloads itself. To turn this off, set 
 
 **Get the latest version from GitHub now.** Double-click `Update AutoTube.bat`. It downloads the newest AutoTube, copies it over this folder, keeps your `config.yaml`, `.env`, YouTube sign-in, music and videos, turns on `self_heal` if it's missing and installs any new packages. Then close and reopen AutoTube Studio or the Autopilot.
 
+**A stuck video doesn't stop the channel.** If a video makes no progress for 45 minutes (`autopilot.stuck_minutes`), the autopilot writes in the log where it got stuck (the step, and the line of code it was waiting in), stops the programs it started (ffmpeg and the like) and counts it as a failed try, so it is made again later like any failed video. If that doesn't free it, the autopilot (or AutoTube Studio) restarts itself. A slow video that keeps making progress is never stopped.
+
 **The YouTube skills run on every video.** The skills in `.claude/skills` (see its README) also check each video as it is made (`youtube_skills` in `config.yaml`):
 - **yt-human** takes the AI tells out of the narration before the voice is recorded, and out of the description and channel post (em dashes, words like "delve" or "leverage", filler like "in today's video", hidden characters), and scores how human the script reads;
 - **yt-title** swaps a title YouTube would refuse, or one a phone cuts off, for one of the script's other titles that passes;
