@@ -353,6 +353,11 @@ updates:                         # AutoTube updates itself from GitHub, between 
   repo: yashvasin1970/AutoTube-Studio
   branch: main
 
+failed_videos:                   # a video that fails to finish (pipeline.py: _give_back)
+  delete_after_failures: 2       # the same topic failing this many times: its tries are deleted and the topic goes to
+                                 # the end of topics.txt, to be made again from scratch later (0 = never)
+  max_requeues: 2                # a topic sent to the end this many times and still failing is dropped for good
+
 youtube_skills:                  # the YouTube skills in .claude/skills, used on every video (ytskills.py)
   enabled: true
   humanize: true                 # yt-human: takes AI tells out of the narration, description and post

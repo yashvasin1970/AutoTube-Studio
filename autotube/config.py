@@ -50,6 +50,7 @@ DEFAULTS: dict[str, Any] = {
                   "computers": {}, "other_computers": ["short", "long"], "computer_gone_days": 7,
                   "restart_on_update": True, "stuck_minutes": 45},
     "updates": {"from_github": True, "check_hours": 6, "repo": "yashvasin1970/AutoTube-Studio", "branch": "main"},
+    "failed_videos": {"delete_after_failures": 2, "max_requeues": 2},
     "youtube_skills": {"enabled": True, "humanize": True, "fix_titles": True, "fix_description": True},
     "output": {"keep_work_files": False, "desktop_folder": "AutoTube Videos", "delete_uploaded_after_days": 3},
 }
