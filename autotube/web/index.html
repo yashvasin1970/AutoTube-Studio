@@ -1400,7 +1400,8 @@ function makingHtml(m) {
   } else if (m.status === "failed") {
     const err = m.error || "";
     const topic = m.topic_outcome === "back" ? " Its topic went back to the top of your list, so the next try makes the same video."
-      : m.topic_outcome === "dropped" ? " Its topic was dropped because it failed twice." : "";
+      : m.topic_outcome === "requeued" ? " It failed to finish twice, so it was deleted and its topic went to the end of your list, to be made again from scratch later."
+      : m.topic_outcome === "dropped" ? " It kept failing to finish, so it was deleted and its topic dropped." : "";
     end = `<div class="mk-end bad"><div class="t" title="${esc(err)}"><b>This video didn't finish.</b>
       ${esc(err.length > 240 ? err.slice(0, 240) + "…" : err)}${topic}</div></div>`;
   } else if (thumb) {

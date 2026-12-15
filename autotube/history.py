@@ -63,6 +63,15 @@ def update(video_id: int, **fields: Any) -> None:
         con.execute(f"UPDATE videos SET {sets} WHERE id = ?", [*fields.values(), video_id])
 
 
+def delete(video_ids: list[int]) -> None:
+    """Take videos out of the history (and so out of AutoTube Studio's library)."""
+    ids = [int(i) for i in video_ids]
+    if not ids:
+        return
+    with _LOCK, _db() as con:
+        con.execute(f"DELETE FROM videos WHERE id IN ({', '.join('?' for _ in ids)})", ids)
+
+
 def get(video_id: int) -> dict | None:
     with _db() as con:
         row = con.execute("SELECT * FROM videos WHERE id = ?", (video_id,)).fetchone()

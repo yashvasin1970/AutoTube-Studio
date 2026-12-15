@@ -102,6 +102,40 @@ def put_back(line: str) -> bool:
     return True
 
 
+def requeue(line: str) -> bool:
+    """Add a topics.txt line at the end of the queue (after every other topic). False when it's already queued."""
+    new = parse_queue_line(line)
+    if not new:
+        return False
+    try:
+        lines = TOPICS_FILE.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        lines = []
+    for old in filter(None, map(parse_queue_line, lines)):
+        if old[1].casefold() == new[1].casefold() and (old[0] == new[0] or None in (old[0], new[0])):
+            return False
+    while lines and not lines[-1].strip():
+        lines.pop()
+    lines.append(line.strip())
+    TOPICS_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
+
+
+def _requeue_ledger() -> dict:
+    """How many times each topic was sent to the end of topics.txt after failing twice (this PC's own count)."""
+    try:
+        return json.loads((data_home() / "requeued_topics.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_requeue_ledger(ledger: dict) -> None:
+    try:
+        (data_home() / "requeued_topics.json").write_text(json.dumps(ledger, indent=1), encoding="utf-8")
+    except OSError as exc:
+        log.warning("Couldn't save the requeued topics: %s", exc)
+
+
 # upload.review_before_publish: every video that would be scheduled is uploaded as a private draft with this note,
 # and waits for the Approve button in AutoTube Studio (or: autotube approve <id>).
 APPROVAL_NOTE = ("Not scheduled: waiting for your approval. It's a private draft: watch it, then click Approve in "
@@ -348,18 +382,36 @@ class Pipeline:
             return topic, angle, pillar, line.strip()
         return None
 
-    @staticmethod
-    def _give_back(vid: int, line: str, err) -> str | None:
-        """A video that failed returns its topic to the top of topics.txt, so the next try makes the same
-        video. A topic that has now failed twice for a reason that may be its own (see blames_topic) is
-        dropped instead, so one bad topic can't block the list. Returns "back", "dropped" or None."""
+    def _failed_settings(self) -> tuple[int, int]:
+        f = self.cfg.get("failed_videos") or {}
+        return int(f.get("delete_after_failures", 2) or 0), int(f.get("max_requeues", 2) or 0)
+
+    def _give_back(self, vid: int, line: str, err) -> str | None:
+        """A video that failed returns its topic to the top of topics.txt, so the next try makes the same video
+        (continuing where it stopped). Once the same topic has failed to finish twice (failed_videos.
+        delete_after_failures), its tries are deleted (files and library entries: see forget_tries, done by the
+        caller once the video has stopped) and the topic goes to the END of topics.txt, so other topics go first
+        and it is made again later from scratch. A topic that keeps failing that way (failed_videos.max_requeues)
+        is dropped for good. Returns "back", "requeued", "dropped" or None."""
         try:
             topic = (parse_queue_line(line) or (None, line))[1]
-            if blames_topic(err) and any(
-                    r["id"] != vid and r.get("status") == "failed" and r.get("topic_line") == line
-                    and blames_topic(r.get("error")) for r in history.recent(300)):
-                log.warning("Dropped the topic %r: it failed twice, so it may be the problem.", topic)
-                return "dropped"
+            limit, max_requeues = self._failed_settings()
+            tries = self.failed_tries(vid, line)
+            if limit and len(tries) + 1 >= limit:
+                ledger = _requeue_ledger()
+                key = line.strip().casefold()
+                if ledger.get(key, 0) >= max_requeues:
+                    log.warning("Dropped the topic %r: it failed to finish %d times in a row, %d times over; its "
+                                "tries are deleted.", topic, limit, ledger[key] + 1)
+                    ledger.pop(key, None)
+                    _save_requeue_ledger(ledger)
+                    return "dropped"
+                ledger[key] = ledger.get(key, 0) + 1
+                _save_requeue_ledger(ledger)
+                requeue(line)
+                log.info("The topic %r failed to finish %d times: its tries are deleted, and it went to the end of "
+                         "topics.txt to be made again from scratch later.", topic, len(tries) + 1)
+                return "requeued"
             if put_back(line):
                 log.info("Put the topic back at the top of topics.txt, so the next try makes the same video: %s",
                          topic)
@@ -367,6 +419,32 @@ class Pipeline:
         except Exception as exc:  # never hide the video's own error
             log.warning("Couldn't put the topic back in topics.txt: %s", exc)
         return None
+
+    @staticmethod
+    def failed_tries(vid: int, line: str) -> list[dict]:
+        """The other tries of this same topic (topics.txt line) that failed in the last week and are still in the
+        library."""
+        cutoff = (dt.datetime.now() - dt.timedelta(days=7)).isoformat(timespec="seconds")
+        return [r for r in history.recent(300)
+                if r["id"] != vid and r.get("status") == "failed" and r.get("topic_line") == line
+                and (r.get("created_at") or "") >= cutoff]
+
+    @staticmethod
+    def forget_tries(rows: list[dict], keep_making: int | None = None) -> None:
+        """Delete failed tries: their folders (output and work), their making-of and their library entries.
+        keep_making: the try whose making-of stays, so AutoTube Studio can still say what happened to it."""
+        from .making import folder_of
+
+        for row in rows:
+            folder = Path(row["folder"]) if row.get("folder") else None
+            making = [folder_of(row["id"])] if row["id"] != keep_making else []
+            for path in ([folder, data_home() / "work" / folder.name] if folder else []) + making:
+                if path and path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+        history.delete([r["id"] for r in rows])
+        if rows:
+            log.info("Deleted %d failed tr%s: %s", len(rows), "y" if len(rows) == 1 else "ies",
+                     ", ".join(f"#{r['id']}" for r in rows))
 
     @staticmethod
     def queue_ideas(ideas: list) -> int:
@@ -569,6 +647,7 @@ class Pipeline:
         fact_hold: str | None = None   # why the fact check holds this video back as a private draft
         draft_scores: list[dict] = []  # each script draft's scores (scriptcheck.pick_best)
         succeeded = False
+        forget: list[dict] = []  # failed tries to delete once this one has stopped (see _give_back)
         mk = self._mk = Making(vid, fmt, opts.origin)
         try:
             log.info("=== Job %d: %s video ===", vid, fmt)
@@ -1179,12 +1258,18 @@ class Pipeline:
             self._report("Done", 1.0)
             mk.finish(True)
             succeeded = True
+            if topic_line:  # it worked: a topic that was sent to the end of the list starts with a clean slate
+                ledger = _requeue_ledger()
+                if ledger.pop(topic_line.strip().casefold(), None) is not None:
+                    _save_requeue_ledger(ledger)
             return history.get(vid) or {}
         except Exception as exc:
             history.update(vid, status="failed", error=str(exc)[:2000])
             log.error("Job %d failed: %s", vid, exc)
             log.debug(traceback.format_exc())
             outcome = self._give_back(vid, topic_line, exc) if topic_line else None
+            if outcome in ("requeued", "dropped"):  # deleted once this try has stopped (see finally)
+                forget = [*self.failed_tries(vid, topic_line), history.get(vid) or {"id": vid}]
             mk.finish(False, error=str(exc)[:600], topic_outcome=outcome)
             if not is_temporary_error(exc):  # a busy AI or voice service is retried by itself: no alert for that
                 try:
@@ -1199,8 +1284,13 @@ class Pipeline:
             self._mk = None
             log.removeHandler(handler)
             handler.close()
-            if folder and folder.exists():
+            if folder and folder.exists() and not forget:
                 shutil.copy2(job_log, folder / "log.txt")
+            if forget:  # failed to finish twice: delete its tries (the topic is back in topics.txt)
+                try:
+                    self.forget_tries(forget, keep_making=vid)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Couldn't delete the failed tries: %s", exc)
             # A video that stopped keeps its work folder, so its next try continues where it left off
             # (cleanup_work deletes it after RESUME_DAYS).
             if succeeded and workdir and workdir.exists() and not self.cfg["output"].get("keep_work_files"):
@@ -1396,7 +1486,9 @@ class Pipeline:
         for row in stale:
             history.update(row["id"], status="failed", error=CUT_OFF)
             if row.get("topic_line"):
-                self._give_back(row["id"], row["topic_line"], CUT_OFF)
+                if self._give_back(row["id"], row["topic_line"], CUT_OFF) in ("requeued", "dropped"):
+                    self.forget_tries([*self.failed_tries(row["id"], row["topic_line"]),
+                                       history.get(row["id"]) or row], keep_making=row["id"])
         if stale:
             log.info("Marked %d video(s) that were cut off as failed: %s", len(stale),
                      ", ".join(f"#{r['id']}" for r in stale))
