@@ -407,13 +407,20 @@ def run_forever(stop: threading.Event | None = None, execute: Callable[[dict], b
     last_check = [0.0]
 
     def update_ready(cfg: dict) -> bool:
-        """Checked between videos only, at most once every UPDATE_CHECK_SECONDS."""
-        if watcher is None or not updates.enabled(cfg):
-            return False
+        """Checked between videos only, at most once every UPDATE_CHECK_SECONDS. Also where a new version is
+        fetched from GitHub (every few hours, see ghupdate.py): never while a video is being made."""
         now = dt.datetime.now().timestamp()
         if now - last_check[0] < UPDATE_CHECK_SECONDS:
             return False
         last_check[0] = now
+        try:
+            from . import ghupdate
+
+            ghupdate.check(cfg)
+        except Exception as exc:  # an update that can't be fetched must not stop the videos
+            log.warning("Couldn't check GitHub for a new version of AutoTube: %s", exc)
+        if watcher is None or not updates.enabled(cfg):
+            return False
         if not watcher.ready():
             return False
         log.info("Autopilot: restarting to load the new version of AutoTube (no video is being made)")

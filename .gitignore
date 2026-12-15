@@ -14,6 +14,10 @@ topics-backup*.txt
 assets/music/*
 !assets/music/.gitkeep
 
+# The version AutoTube last installed from GitHub (ghupdate.py)
+.github_version.json
+*.autotube-new
+
 # Local tool and Python files (the YouTube skills in .claude/skills are shared)
 .claude/*
 !.claude/skills/
