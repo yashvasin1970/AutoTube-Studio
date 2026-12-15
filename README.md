@@ -69,6 +69,8 @@ Your video history comes from the `backup` folder. The autopilot keeps that copy
 
 The Studio window stays open and its page reloads itself. To turn this off, set `autopilot.restart_on_update: false` in `config.yaml`.
 
+**Get the latest version from GitHub.** Double-click `Update AutoTube.bat`. It downloads the newest AutoTube, copies it over this folder, keeps your `config.yaml`, `.env`, YouTube sign-in, music and videos, turns on `self_heal` if it's missing and installs any new packages. Then close and reopen AutoTube Studio or the Autopilot.
+
 **It fixes itself.** When something goes wrong that AutoTube can fix on its own, it fixes it and tries again, without waiting for you (`self_heal` in `config.yaml`):
 - **The disk is full:** it deletes old work folders of stopped videos and the least-used half of the footage and voice cache, then makes the video again.
 - **A Python package is missing** (often right after an update): it installs `requirements.txt` again. An update that needs a new package gets it installed before it loads.
