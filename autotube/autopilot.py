@@ -19,9 +19,9 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from . import computers, pause, updates
+from . import computers, jobwatch, pause, updates
 from .config import load_config
-from .utils import ROOT, data_home, is_temporary_error, log, run, system_awake
+from .utils import ROOT, data_home, is_temporary_error, kill_children, log, run, system_awake
 
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 GRACE_HOURS = 2.0  # even with catch_up_hours: 0, a slot the PC slept through runs if it wakes within this
@@ -29,6 +29,8 @@ STATE_FILE = "autopilot_state.json"
 BUSY = "busy"  # what an execute() returns when the job failed only because of a temporary problem
 MAX_INTERRUPTIONS = 3  # a video cut off this many times (restart, sleep, sign-out) isn't started again
 RESTART = "restart"  # what run_forever returns when a new version of AutoTube should be loaded
+STUCK = "stuck"  # what run_forever returns when a stuck video can only be freed by starting the autopilot again
+STUCK_MINUTES = 45  # autopilot.stuck_minutes: no progress for this long and the video counts as stuck
 UPDATE_CHECK_SECONDS = float(os.environ.get("AUTOTUBE_UPDATE_CHECK", 60))
 HANDOVER_FILE = "autopilot.restarting"  # an autopilot is handing over to a fresh copy of itself
 
@@ -371,16 +373,56 @@ def _handing_over() -> bool:
         return False
 
 
+def _run_watched(execute: Callable[[dict], bool | str], item: dict, stuck_minutes: float,
+                 poll: float = 15.0, grace: float = 120.0) -> bool | str:
+    """execute(item), watched for a video that gets stuck (see jobwatch.py). Returns execute's outcome, or STUCK
+    when the video made no progress for stuck_minutes and was still stuck after its programs were stopped."""
+    if stuck_minutes <= 0:
+        return execute(item)
+    box: dict = {}
+
+    def job() -> None:
+        try:
+            box["out"] = execute(item)
+        except Exception as exc:  # noqa: BLE001 - execute normally reports failures itself
+            log.error("Autopilot job failed: %s", exc)
+            box["out"] = BUSY if is_temporary_error(exc) else False
+
+    jobwatch.install()
+    jobwatch.begin()
+    worker = threading.Thread(target=job, daemon=True, name="video-job")
+    worker.start()
+    try:
+        while worker.is_alive():
+            worker.join(poll)
+            if not worker.is_alive() or jobwatch.idle_seconds() < stuck_minutes * 60:
+                continue
+            log.error("Autopilot: the video has made no progress for %d minutes, so it is stuck. Last thing it did: "
+                      "%s. It was waiting here:\n%s", stuck_minutes, jobwatch.where() or "?", jobwatch.stacks())
+            stopped = kill_children()
+            log.info("Autopilot: stopped %d program(s) the video had started; waiting for it to give up", stopped)
+            worker.join(grace)
+            if worker.is_alive():
+                return STUCK
+            break
+    finally:
+        jobwatch.end()
+    return box.get("out", False)
+
+
 def run_forever(stop: threading.Event | None = None, execute: Callable[[dict], bool | str] | None = None,
                 status: dict | None = None, wait_for_lock: bool = False, restart_on_update: bool = False,
-                handover: bool = False) -> str | None:
+                handover: bool = False, on_stuck: Callable[[], None] | None = None) -> str | None:
     """Make each scheduled video on time, and make up recently missed ones (oldest first).
     Reloads config.yaml every cycle. With wait_for_lock (`autotube autopilot`: Start Autopilot.bat and the
     Windows startup shortcut), a running autopilot elsewhere (e.g. switched on inside AutoTube Studio) is
     waited for and taken over when it stops, instead of this one giving up.
     With restart_on_update (the background autopilot), it returns RESTART between videos once a new
     version of AutoTube is ready to load (see updates.py); the caller then starts a fresh copy, which
-    passes `handover` (take over within 2 minutes, else leave it to whoever did)."""
+    passes `handover` (take over within 2 minutes, else leave it to whoever did).
+    A video that gets stuck (no progress for autopilot.stuck_minutes, see jobwatch.py) counts as a failed try. If
+    stopping its programs doesn't free it, this returns STUCK (the background autopilot; the caller starts a fresh
+    copy) or calls on_stuck (AutoTube Studio restarts itself)."""
     stop = stop or threading.Event()
     execute = execute or _default_execute
     lock = SingleInstance("autopilot")
@@ -517,9 +559,11 @@ def run_forever(stop: threading.Event | None = None, execute: Callable[[dict], b
             save_state(state)
             if status is not None:
                 status.update(running=True, next_run=when.isoformat(timespec="minutes"), next_format=fmt)
-            outcome = execute(item)
+            outcome = _run_watched(execute, item, float(ap.get("stuck_minutes", STUCK_MINUTES) or 0))
             ok = outcome is True
             rec.update(result="ok" if ok else "failed", busy=outcome == BUSY)
+            if outcome == STUCK:
+                rec["stuck"] = int(rec.get("stuck", 0)) + 1
             if not ok:
                 retry = next_try(rec, dt.datetime.now(), retry_minutes, busy_hours)
                 rec["retry_at"] = retry.isoformat(timespec="seconds") if retry else None
@@ -533,6 +577,16 @@ def run_forever(stop: threading.Event | None = None, execute: Callable[[dict], b
             save_state(state)
             if status is not None:
                 status.update(running=False, last_run=dt.datetime.now().isoformat(timespec="minutes"), last_ok=ok)
+            if outcome == STUCK:  # still stuck inside Python: only a fresh autopilot frees it
+                if watcher is not None or on_stuck is None:
+                    log.info("Autopilot: starting again to free the stuck video")
+                    try:
+                        _handover_path().write_text(dt.datetime.now().isoformat(timespec="seconds"))
+                    except OSError:
+                        pass
+                    return STUCK
+                on_stuck()
+                return None
     finally:
         notes_stop.set()
         lock.release()

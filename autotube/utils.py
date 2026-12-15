@@ -13,6 +13,7 @@ import threading
 import time
 import unicodedata
 import wave
+import weakref
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -93,10 +94,28 @@ def full_speed(handle=None) -> bool:
         return False
 
 
+_CHILDREN: "weakref.WeakSet[subprocess.Popen]" = weakref.WeakSet()  # programs started by run()/run_ffmpeg()
+
+
 def _child_full_speed(proc: subprocess.Popen) -> None:
+    _CHILDREN.add(proc)  # so a stuck video's programs can be stopped (jobwatch.py)
     handle = getattr(proc, "_handle", None)
     if handle is not None:
         full_speed(handle)
+
+
+def kill_children() -> int:
+    """Stop every program this process started through run() or run_ffmpeg() that is still running (a stuck
+    video's ffmpeg). The step waiting on it then fails like any failed step. Returns how many were stopped."""
+    stopped = 0
+    for proc in list(_CHILDREN):
+        try:
+            if proc.poll() is None:
+                proc.kill()
+                stopped += 1
+        except OSError:
+            pass
+    return stopped
 
 
 full_speed()  # this process too (the app, the autopilot and the command line all import utils)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import logging
 import os
 import sys
 
@@ -54,7 +55,7 @@ def cmd_make(args) -> int:
 def cmd_autopilot(args) -> int:
     import time
 
-    from autotube.autopilot import RESTART, run_forever, start_new_version
+    from autotube.autopilot import RESTART, STUCK, run_forever, start_new_version
     from autotube.utils import log
 
     crashes: list[float] = []
@@ -63,8 +64,12 @@ def cmd_autopilot(args) -> int:
         try:
             # wait_for_lock: takes over from an autopilot switched on in AutoTube Studio.
             # restart_on_update: AutoTube was updated (e.g. through OneDrive), so a fresh copy loads the new code.
-            if run_forever(wait_for_lock=True, restart_on_update=True, handover=handover) == RESTART:
+            result = run_forever(wait_for_lock=True, restart_on_update=True, handover=handover)
+            if result in (RESTART, STUCK):
                 start_new_version()
+            if result == STUCK:  # a stuck video's thread would keep this process from ending
+                logging.shutdown()
+                os._exit(0)
             return 0
         except KeyboardInterrupt:
             print("Autopilot stopped.")
