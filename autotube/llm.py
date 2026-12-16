@@ -925,7 +925,7 @@ No intro or outro."""
         return self.backend.research(prompt)
 
     def write_script(self, topic: str, angle: str, pillar: dict, fmt: str, notes: str,
-                     style: str = "footage", cover: str = "") -> VideoScript:
+                     style: str = "footage", cover: str = "", outro: bool = False) -> VideoScript:
         """style "animated": a "what if" story drawn in code (anim_spec.ANIM_RULES); else narration over footage."""
         ch = self.cfg["channel"]
         animated = style == "animated"
@@ -1144,6 +1144,9 @@ Metadata rules:
 
         if cover:
             prompt += f"\n- The cover planned for this video when its topic was picked: {cover}. Build thumbnail_text on it."
+        if outro and fmt == "short":
+            prompt += ("\n- This Short ends with the channel's outro line, which the app adds after your last line. So end"
+                       " on the payoff itself: no loop back to the first line and no question for the comments.")
         messages = [{"role": "user", "content": prompt}]
         script, raw = self.backend.json_call(messages, schema, VideoScript, system=WRITER_SYSTEM,
                                              max_tokens=32000)

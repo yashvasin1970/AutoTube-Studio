@@ -28,6 +28,14 @@ DEFAULTS: dict[str, Any] = {
         # repeated on every video reads as mass produced (channel check, 7 Dec 2026), so they rotate. [] = off.
         "sayings": ["Look up. Then look closer.", "Every star has a story.", "Stay curious, Horizon crew."],
         "sayings_every": 3,
+        # Outro lines (16 Dec 2026, user's pick): one is spoken as the last line of about one video in
+        # outro_every (0 turns them off), never the same one twice in a row. A line with "you know why" is used
+        # only after a "Why..." title. A Short with an outro ends on its payoff instead of looping back.
+        "outros": ["The universe isn't done surprising us. Neither are we.", "Keep looking up.",
+                   "Somewhere out there, the next answer is waiting.", "That's one more secret the sky gave up.",
+                   "The horizon is just where the next question starts.",
+                   "Now you know why. Next time, we find out how."],
+        "outro_every": 3,
     },
     "llm": {"provider": "claude", "research": True,
             "gemini_model": "gemini-3.6-flash", "gemini_fallback_models": ["gemini-3.5-flash-lite", "gemini-3.8-flash"],

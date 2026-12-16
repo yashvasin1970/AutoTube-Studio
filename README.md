@@ -278,6 +278,7 @@ Built from Jon Youshaei's "10 Intro Templates", "100 Viral Video Ideas" and "Top
   - Long videos still get 3 covers for YouTube's Test & compare.
 - **Viral checklist**: after the best script is picked, the AI ticks 9 boxes (curiosity, clear promise, emotion, against what people think, specific, timely, short, enhancer word, famous name). Under 4, the title, cover and opening are rewritten once, and the Script step shows "viral checklist: N of 9 (was M)". `quality.viral_check: false` turns it off; `quality.viral_min` sets the bar.
 - **Channel sayings**: every 3rd video's description ends with one of the channel's sayings ("Look up. Then look closer."), rotated (`channel.sayings`, `channel.sayings_every`; 0 turns it off).
+- **Outro lines**: about one video in 3 ends with one spoken outro line, never the same one twice in a row: "The universe isn't done surprising us. Neither are we.", "Keep looking up.", "Somewhere out there, the next answer is waiting.", "That's one more secret the sky gave up.", "The horizon is just where the next question starts." and, only after a "Why..." title, "Now you know why. Next time, we find out how." A Short with an outro ends on its payoff instead of looping back to its first line. Change them in `channel.outros`; `channel.outro_every: 0` turns them off.
 - **Viral ranking**: each uploaded video in the Library shows how many times its format's usual views it got (e.g. "4.2× usual", highlighted from 3×). It appears after the weekly channel profile refresh.
 
 ## 3D animated Shorts with Blender (optional)
