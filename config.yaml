@@ -89,8 +89,8 @@ growth:                          # turning viewers into subscribers
                   "future technology explained", "science facts you didn't know"]
 
 topics:                          # when the AI picks a topic itself (topics.txt, news and sequels come first)
-  long_countdown_share: 0.5      # long videos as ranked countdowns ("Top 7 Indian Missiles Ranked by Speed")
-  short_versus_share: 0.25       # defence/space Shorts as "India vs the world" comparisons ("BrahMos vs Tomahawk")
+  long_countdown_share: 0.5      # long videos as ranked countdowns ("7 Fastest Spacecraft Ever Launched, Ranked")
+  short_versus_share: 0.25       # Shorts as comparisons ("Webb vs Hubble: Why Can Only One See the First Galaxies?")
 
 alerts:                          # phone alerts through the free ntfy app (Android/iPhone). Off while ntfy_topic is "".
   ntfy_topic: "autotube-312144b59b40"  # in the app, subscribe to a name nobody could guess (it works like a password),
