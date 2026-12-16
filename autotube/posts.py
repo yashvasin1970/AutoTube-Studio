@@ -99,7 +99,7 @@ def clean_poll(poll: Poll) -> Poll | None:
 
 
 def write_poll(cfg: dict, writer=None) -> Poll:
-    from .llm import WRITER_SYSTEM, ScriptWriter
+    from .llm import WRITER_SYSTEM, ScriptWriter, topic_areas, viewer_name_rule
 
     ch = cfg["channel"]
     recent = [r.get("title") or r.get("topic") for r in history.recent(40)
@@ -116,11 +116,12 @@ The channel's latest videos:
 Write ONE poll for today's post on the channel's Posts tab. It should make viewers want to tap an answer and then
 comment, and keep them thinking about the channel's subjects.
 - question: under 100 characters; a specific, fun guess or opinion question tied to one of the videos above or to
-  the channel's themes (fighter jets, space missions, Indian defence and engineering, record machines). At most one
+  the channel's topic areas ({topic_areas(cfg)}). At most one
   emoji. If it asks for a fact, the facts must be true and well known.
 - options: 3 or 4 answers, each under 40 characters, no emojis, clearly different from each other.
 - No politics, no hostile takes on any country or conflict, no "comment below" or "subscribe" lines.
-- Don't repeat or closely copy these earlier polls: {'; '.join(before) or 'none'}"""
+- Don't repeat or closely copy these earlier polls: {'; '.join(before) or 'none'}
+{viewer_name_rule(cfg, "poll")}"""
     writer = writer or ScriptWriter(cfg)
     poll, _ = writer.backend.json_call([{"role": "user", "content": prompt}], POLL_SCHEMA, Poll,
                                        system=WRITER_SYSTEM, max_tokens=2000, effort="low")

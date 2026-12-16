@@ -260,6 +260,8 @@ A channel check rated the channel 69/100 "looks mass produced": every thumbnail 
 
 ## Viral playbooks (16 Dec 2026)
 
+Defence first, space as one pillar: since 16 Dec 2026 the channel is Indian aerospace and defence tech, and at the user's request space is back as a fifth, smaller pillar, **Space & ISRO Missions** (weight 1 of 8, about one video in 8). It's added to the PC's `config.yaml` by itself, once, with a backup kept (`migrations.py`).
+
 Built from Jon Youshaei's "10 Intro Templates", "100 Viral Video Ideas" and "Top 100 Thumbnails" and Codie Sanchez's toolkit:
 
 - **Openings**: four new styles: a guess ("Guess how hot..."), an if-then ("If you fell into Jupiter, you would..."), a still-unknown ("Nobody knows why...") and a quick promise ("In 40 seconds you'll know..."). Long videos get an opening template too, rotated like the Shorts'.
@@ -267,9 +269,9 @@ Built from Jon Youshaei's "10 Intro Templates", "100 Viral Video Ideas" and "Top
 - **Titles**: three new forms (above), and long videos may use "Every..." titles. Click words (secret, mistake, wrong, hidden, lost, never, first) are allowed when literally true, and famous names (SpaceX, Einstein, Kalpana Chawla, Webb) when they are really part of the story.
 - **Ideas**:
   - The gold mines (small channels with a video far above their usual) now also search proven formats from other niches ("what happened when", "we were wrong about", "what lies beneath"; `growth.gold_format_searches`). The AI copies the format, not the topic.
-  - **Viewer interest**: every 14 days the top-10 median views of 14 space subjects are measured (`growth.interest_subjects`) and given to the writer, so topic picks lean to what viewers already watch.
-  - **Sky calendar**: meteor showers, eclipses, the Apophis flyby, National Space Day and round anniversaries (Sputnik, Gagarin, Apollo 11, Aryabhata, Voyager, Hubble, Mangalyaan, Webb) put a timely Short at the top of `topics.txt` a few days before the date, at most one every 3 days (`ideas.timely`, `ideas.timely_gap_days`).
-  - **10 starter topics** adapted from the viral ideas were added once to the end of `topics.txt` (`ideas.starter_topics`), leaving out ones already made.
+  - **Viewer interest**: every 14 days the top-10 median views of 14 subjects (11 defence, 3 space: `growth.interest_subjects`) are measured and given to the writer, so topic picks lean to what viewers already watch.
+  - **Timely calendar**: a few days before Army Day, Republic Day, National Technology Day, Kargil Vijay Diwas, Air Force Day, Navy Day, National Space Day, the Perseids and Geminids, two total eclipses, the Apophis flyby and round anniversaries (Tejas's first flight, BrahMos's first test, Agni-V, INS Vikrant, SLV-3, Apollo 11, Voyager 1, Mangalyaan), a timely Short goes to the top of `topics.txt`, at most one every 3 days (`ideas.timely`, `ideas.timely_gap_days`).
+  - **10 starter topics** adapted from the viral ideas (7 defence, 3 space) are added once to the end of `topics.txt` (`ideas.starter_topics`), leaving out ones already made. The first, all-space batch is taken out of `topics.txt` where it's still waiting.
 - **Thumbnails**:
   - The cover is planned when the topic is picked, and the script is written to match it.
   - Four kinds, picked by results: plain, **scale** (a big number), **mystery** (a dark spotlight on the subject) and **arrow** (a label and a red arrow pointing at the subject). Comparisons keep their split versus cover.
@@ -277,7 +279,9 @@ Built from Jon Youshaei's "10 Intro Templates", "100 Viral Video Ideas" and "Top
   - The **18% rule**: cover text is at most 4 words, and it must still be readable at 18% size (like on a phone's home feed); if not, it's cut to 3 and then 2 words.
   - Long videos still get 3 covers for YouTube's Test & compare.
 - **Viral checklist**: after the best script is picked, the AI ticks 9 boxes (curiosity, clear promise, emotion, against what people think, specific, timely, short, enhancer word, famous name). Under 4, the title, cover and opening are rewritten once, and the Script step shows "viral checklist: N of 9 (was M)". `quality.viral_check: false` turns it off; `quality.viral_min` sets the bar.
-- **Channel sayings**: every 3rd video's description ends with one of the channel's sayings ("Look up. Then look closer."), rotated (`channel.sayings`, `channel.sayings_every`; 0 turns it off).
+- **Channel sayings**: every 3rd video's description ends with one of the channel's sayings ("Look up. Then look closer.", "Every machine has a story.", "Stay curious, Horizon Crew."), rotated (`channel.sayings`, `channel.sayings_every`; 0 turns it off).
+- **Outro lines**: about one video in 3 ends with one spoken outro line, never the same one twice in a row: "Keep looking up.", "Somewhere out there, the next answer is waiting.", "That's one more secret the sky gave up.", "The horizon is just where the next question starts.", "The universe isn't done surprising us. Neither are we." (space videos only) and, only after a "Why..." title, "Now you know why. Next time, we find out how." A Short with an outro ends on its payoff instead of looping back to its first line. Change them in `channel.outros`; `channel.outro_every: 0` turns them off.
+- **Horizon Crew**: the channel calls its viewers the Horizon Crew (`channel.viewer_name`). About one in 4 of the channel's posts, polls and comment replies uses it, and milestone posts thank the Horizon Crew. It is never spoken in the videos. Polls and the topic requests taken from comments now follow the channel's topic areas instead of a fixed list.
 - **Viral ranking**: each uploaded video in the Library shows how many times its format's usual views it got (e.g. "4.2× usual", highlighted from 3×). It appears after the weekly channel profile refresh.
 
 ## 3D animated Shorts with Blender (optional)

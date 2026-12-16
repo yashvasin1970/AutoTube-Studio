@@ -6,10 +6,11 @@ channel:
   name: "Beyond_Horizon"
   language: "en"                 # ISO code used for YouTube metadata
   language_name: "English"       # language the script is written in
-  audience: "viewers in India and around the world, mostly men aged 25-44, who follow Indian aerospace and defence technology: fighter jets, jet and scramjet engines, missiles, warships, submarines and the engineering behind them"
+  audience: "viewers in India and around the world, mostly men aged 25-44, who follow Indian aerospace and defence technology: fighter jets, jet and scramjet engines, missiles, warships, submarines and the engineering behind them, and India's space missions"
   tone: "confident, cinematic and clear: open with one specific number or surprising fact, explain the engineering with verified evidence and simple comparisons, factual and respectful, never jingoistic and never mocking another country"
   # Indian aerospace & defence technology since 16 Dec 2026 (vidIQ audit: views up 9x in 30 days, all from jet,
-  # engine and missile Shorts; space, animal and nature Shorts mostly got under 30 views). One niche: no animals.
+  # engine and missile Shorts; space, animal and nature Shorts mostly got under 30 views). No animals; space is one
+  # smaller pillar (Space & ISRO Missions, the user's choice on 16 Dec 2026).
   # category_id: 27 = Education, 28 = Science & Technology
   pillars:
     - name: "Engines & Propulsion"
@@ -60,6 +61,18 @@ channel:
       series: "Sea & Launch Files"
       playlist_title: "Navy & Launch Vehicles"
       playlist_description: "Carriers, submarines and rockets: the engineering behind India's navy and launch vehicles."
+    - name: "Space & ISRO Missions"
+      description: "How space missions actually work, India's first: Chandrayaan, Mangalyaan, Aditya-L1 and Gaganyaan, the great missions of NASA and others (Apollo, Voyager, Webb), and the dated sky events and space mysteries viewers ask about. One mechanism or one surprising true fact per video, with its real numbers."
+      category_id: 28
+      fallback_visuals: ["rocket launch", "spacecraft in orbit", "moon surface", "mission control", "earth from space"]
+      short_seconds: 50
+      follow_text: "Follow for aerospace and space tech"
+      weight: 1                    # space Shorts drew fewer views in the 16 Dec 2026 audit, so a smaller share
+      short_style: footage
+      providers: ["nasa", "commons", "pixabay", "pexels"]
+      series: "Space Files"
+      playlist_title: "Space & ISRO Missions"
+      playlist_description: "Chandrayaan, Mangalyaan, Apollo and more: how space missions actually work."
 
 growth:                          # turning viewers into subscribers
   follow_card: true              # a Short's last seconds show the pillar's follow_text (on screen only, never spoken)

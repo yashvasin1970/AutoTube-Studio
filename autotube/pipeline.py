@@ -621,6 +621,38 @@ class Pipeline:
             return ""
         return variety.pick("saying", {x: 1.0 for x in sayings}, avoid=min(len(sayings) - 1, 2), rng=rng)
 
+    def _outro_lines(self, pillar: str | None = None) -> list[str]:
+        """channel.outros: plain lines, or {"text": ..., "pillars": [...]} for a line used only in those topic areas
+        (all of them when pillar is None)."""
+        out = []
+        for item in self.cfg["channel"].get("outros") or []:
+            text, only = (item.get("text"), item.get("pillars")) if isinstance(item, dict) else (item, None)
+            text = " ".join(str(text or "").split())
+            if text and (pillar is None or not only or pillar in only):
+                out.append(text)
+        return out
+
+    def _outro_due(self, rng: random.Random | None = None) -> bool:
+        """Whether this video ends with an outro line: about one in channel.outro_every."""
+        every = int(self.cfg["channel"].get("outro_every", 3) or 0)
+        return bool(self._outro_lines()) and every > 0 and (rng or random.Random()).random() < 1 / every
+
+    def add_outro(self, script: VideoScript, rng: random.Random | None = None, pillar: str | None = None) -> str:
+        """Speak one of the channel's outro lines (channel.outros) after the last line, never the same one as last
+        time. A "you know why" line only follows a "Why..." title, and a line kept to some topic areas only comes in
+        those. Returns the line, or "" when none fits."""
+        if not script.scenes:
+            return ""
+        why = script.title.strip().lower().startswith("why")
+        lines = [x for x in self._outro_lines(pillar or "") if why or "know why" not in x.lower()]
+        last = script.scenes[-1]
+        if not lines or any(last.narration.rstrip().endswith(x) for x in self._outro_lines()):
+            return ""
+        line = variety.pick("outro", {x: 1.0 for x in lines}, avoid=min(len(lines) - 1, 2), rng=rng)
+        last.narration = last.narration.rstrip() + " " + line
+        script.packaging["outro"] = line
+        return line
+
     def _metadata(self, script: VideoScript, fmt: str, pillar: dict, narration: Narration,
                   clips: list, sources: list[dict]) -> dict:
         parts = [script.description.strip(), self._saying(), self._subscribe_line()]
@@ -683,6 +715,7 @@ class Pipeline:
         fact_hold: str | None = None   # why the fact check holds this video back as a private draft
         draft_scores: list[dict] = []  # each script draft's scores (scriptcheck.pick_best)
         cover = ""  # the thumbnail the AI pictured when it picked the topic
+        outro_due = False  # this video ends with one of the channel's outro lines (channel.outros)
         viral: dict | None = None  # the viral checklist's result (scriptcheck.viral_check)
         succeeded = False
         forget: list[dict] = []  # failed tries to delete once this one has stopped (see _give_back)
@@ -815,12 +848,13 @@ class Pipeline:
                     qcfg = scriptcheck.settings(self.cfg)
                     n = max(1, int(qcfg["drafts_short" if fmt == "short" else "drafts_long"]))
                     drafts = []
+                    outro_due = self._outro_due()
                     for d in range(n):
                         self._step("Writing the script" + (f" (draft {d + 1} of {n})" if n > 1 else ""),
                                    0.12 + 0.02 * d)
                         try:
                             drafts.append(writer.write_script(topic, angle, pillar, fmt, notes, style=style,
-                                                              cover=cover))
+                                                              cover=cover, outro=outro_due))
                         except Exception:
                             if not drafts and d == n - 1:
                                 raise
@@ -878,6 +912,10 @@ class Pipeline:
                     mk.set(humanizer=human_score)
             except Exception as exc:  # a check that can't run must not stop a video
                 log.warning("Couldn't run the YouTube skills on the script: %s", exc)
+            if outro_due:
+                outro = self.add_outro(script, pillar=pillar["name"])
+                if outro:
+                    log.info("Outro: %s", outro)
             log.info("Script: %r, %d scenes, %d words", script.title, len(script.scenes), script.word_count())
             mk.set(title=script.title, ranking_title=script.ranking_title, words=script.word_count(),
                    scenes=[{"text": s.narration, "rank": s.rank, "label": s.rank_label} for s in script.scenes])

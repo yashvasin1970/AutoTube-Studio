@@ -18,10 +18,10 @@ def _setup(tmp_path, monkeypatch, text):
 
 def test_space_config_becomes_defence(tmp_path, monkeypatch):
     cfg = _setup(tmp_path, monkeypatch, SPACE)
-    assert migrations.run(cfg) == [migrations.DEFENCE_ID]
+    assert migrations.run(cfg) == [migrations.DEFENCE_ID, migrations.SPACE_ID]
     new = yaml.safe_load(cfg.read_text(encoding="utf-8"))
     old = yaml.safe_load(SPACE)
-    assert [p["name"] for p in new["channel"]["pillars"]] == migrations.PILLAR_NAMES
+    assert [p["name"] for p in new["channel"]["pillars"]] == migrations.PILLAR_NAMES + [migrations.SPACE_NAME]
     assert new["channel"]["name"] == old["channel"]["name"]
     assert new["growth"]["news_searches"] == migrations.NEWS_SEARCHES
     assert new["growth"]["gold_searches"] == migrations.GOLD_SEARCHES
@@ -57,3 +57,24 @@ def test_unreadable_config_is_left_alone(tmp_path, monkeypatch):
     cfg = _setup(tmp_path, monkeypatch, "channel: [unclosed\n")
     assert migrations.run(cfg) == []
     assert cfg.read_text(encoding="utf-8") == "channel: [unclosed\n"
+
+
+def test_a_defence_config_gets_the_space_pillar_once(tmp_path, monkeypatch):
+    """16 Dec 2026: the PCs that already had the defence niche get space back as one smaller pillar."""
+    current = (Path(__file__).parent.parent / "config.yaml").read_text(encoding="utf-8")
+    space = current.index('    - name: "Space & ISRO Missions"')
+    defence_only = current[:space] + current[current.index("\n\n", space) + 1:]
+    defence_only = defence_only.replace(", and India's space missions\"", '"')
+    monkeypatch.setattr(migrations, "data_home", lambda: tmp_path / "data")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "config_migrations.json").write_text('{"%s": "applied"}' % migrations.DEFENCE_ID)
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(defence_only, encoding="utf-8")
+    assert migrations.run(cfg) == [migrations.SPACE_ID]
+    new = yaml.safe_load(cfg.read_text(encoding="utf-8"))
+    pillars = new["channel"]["pillars"]
+    assert [p["name"] for p in pillars] == migrations.PILLAR_NAMES + [migrations.SPACE_NAME]
+    assert pillars[-1]["weight"] == 1 and pillars[-1]["series"] == "Space Files"
+    assert new["channel"]["audience"].endswith("and India's space missions")
+    assert cfg.read_text(encoding="utf-8") == current  # the same as the shipped example
+    assert migrations.run(cfg) == []
