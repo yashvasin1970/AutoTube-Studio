@@ -227,6 +227,9 @@
   .vbody { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
   .vtitle { font-weight: 600; font-size: 14px; line-height: 1.35; }
   .vmeta { color: var(--muted); font-size: 12px; }
+  .viral { font-weight: 700; }
+  .viral.ok { color: var(--ok); }
+  .viral.hot { color: #ff8a00; }
   .badge { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
            text-transform: uppercase; letter-spacing: .5px; }
   .b-uploaded { background: rgba(46,204,113,.15); color: var(--ok); }
@@ -1315,7 +1318,8 @@ function videoCard(v) {
           ? `<span class="badge b-rendered">scheduled · ${esc(new Date(v.publish_at).toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}))}</span>`
           : `<span class="badge b-${esc(v.status)}">${esc(v.status)}</span>`}</div>
         <div class="vtitle">${esc(v.title || v.topic || "Untitled")}</div>
-        <div class="vmeta">${esc(v.format)} · ${dur(v.duration)} · ${esc((v.created_at || "").replace("T", " ").slice(0, 16))}</div>
+        <div class="vmeta">${esc(v.format)} · ${dur(v.duration)} · ${esc((v.created_at || "").replace("T", " ").slice(0, 16))}${v.viral != null
+          ? ` · <span class="viral ${v.viral >= 3 ? "hot" : v.viral >= 1 ? "ok" : ""}" title="Viral ranking: views compared with your usual ${esc(v.format)} (the median), updated weekly">${v.viral}× usual</span>` : ""}</div>
         ${v.error ? `<div class="verr" title="${esc(v.error)}">${esc(v.error)}</div>` : ""}
         <div class="vactions">${actions.join("")}</div>
       </div></div>`;

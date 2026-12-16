@@ -52,6 +52,15 @@ def _gradient(size: tuple[int, int]) -> Image.Image:
 # Thumbnail layouts (7 Dec 2026: a channel check found all 20 covers in one layout, which reads as mass produced).
 # "highlight" is the original: big white capitals on a darkened photo, the punchline on an accent box.
 LAYOUTS = ("highlight", "band", "tag", "outline", "panel")
+# 16 Dec 2026, from "Top 100 Thumbnails" (Jon Youshaei): a red arrow at the subject with a short label ("REAL
+# GOLD", "THIS SHOULD NOT EXIST"), and a "mystery" spotlight that leaves everything but the subject in the dark.
+# Picked by thumbnail kind (pipeline.THUMB_KINDS), not in the rotation above.
+EXTRA_LAYOUTS = ("arrow", "spotlight")
+# The 18% rule from the same book: a cover must still read when shrunk to 18%, its size in the phone feed. Text
+# that's under READABLE_PX tall at that size can't be read, so a cover whose text is smaller is made again with
+# fewer words.
+READABLE_PX = 12
+_last = {"px": 0}  # the main text's font size on the last cover made
 # Accent colours to rotate through (the config's accent_color is one of them).
 ACCENTS = ("#FFD400", "#FF3B30", "#00C2FF", "#7CFF4F", "#FF8A00")
 
@@ -146,8 +155,9 @@ def _two_tone(draw, x: int, y: int, line: str, font, accent_rgb, stroke: int, la
 def make_thumbnail(base: Path | None, text: str, out: Path, *, font_path: Path | None,
                    accent: str = "#FFD400", size: tuple[int, int] = (1280, 720), layout: str = "highlight") -> Path:
     """The cover: the picture with the text in one of LAYOUTS (unknown names fall back to "highlight")."""
-    if layout in ("band", "tag", "outline", "panel"):
-        img = {"band": _band, "tag": _tag, "outline": _outline_layout, "panel": _panel}[layout](
+    if layout in ("band", "tag", "outline", "panel", "arrow", "spotlight"):
+        img = {"band": _band, "tag": _tag, "outline": _outline_layout, "panel": _panel, "arrow": _arrow,
+               "spotlight": _spotlight}[layout](
             base, " ".join(text.upper().split()) or "WATCH THIS", font_path, _hex(accent), size)
         out.parent.mkdir(parents=True, exist_ok=True)
         img.save(out, "JPEG", quality=90, optimize=True)
@@ -180,6 +190,7 @@ def make_thumbnail(base: Path | None, text: str, out: Path, *, font_path: Path |
             break
         size_px -= 4
     font = _font(font_path, size_px)
+    _last["px"] = size_px
     line_h = int(size_px * 1.05)
     total_h = line_h * len(lines)
     x0 = int(w * 0.06)
@@ -218,6 +229,7 @@ def _band(base, words: str, font_path, accent_rgb, size) -> Image.Image:
     if font.size < band_h * 0.5:
         lines = _wrap(words, 12 if vertical else 16, 2)
         font = _fit(lines, font_path, int(w * 0.92), int(band_h * 0.76), int(band_h * 0.56))
+    _last["px"] = font.size
     strip = Image.new("RGB", (w, band_h), (10, 12, 18))
     img.paste(Image.blend(img.crop((0, top, w, top + band_h)), strip, 0.82), (0, top))
     draw = ImageDraw.Draw(img)
@@ -246,6 +258,7 @@ def _tag(base, words: str, font_path, accent_rgb, size) -> Image.Image:
         main_box = (int(w * 0.05), int(h * 0.42), int(w * 0.75), int(h * 0.5))
     draw = ImageDraw.Draw(img)
     font = _fit(lines, font_path, main_box[2], main_box[3], int(h * (0.1 if vertical else 0.24)))
+    _last["px"] = font.size
     line_h = int(font.size * 1.02)
     stroke = max(3, font.size // 12)
     y = main_box[1] if vertical else h - int(h * 0.07) - line_h * len(lines)
@@ -278,6 +291,7 @@ def _outline_layout(base, words: str, font_path, accent_rgb, size) -> Image.Imag
         img = _shade(img, (0, int(h * 0.35), w, h), 180, "up")
     draw = ImageDraw.Draw(img)
     font = _fit(lines, font_path, box[0], box[1], int(h * (0.11 if vertical else 0.22)))
+    _last["px"] = font.size
     line_h = int(font.size * 1.02)
     stroke = max(5, font.size // 9)
     y0 = int(h * 0.08) if vertical else h - int(h * 0.08) - line_h * len(lines)
@@ -307,11 +321,183 @@ def _panel(base, words: str, font_path, accent_rgb, size) -> Image.Image:
     draw.rectangle(rule, fill=accent_rgb)
     lines = _wrap(words, 10 if vertical else 9, 4)
     font = _fit(lines, font_path, text_box[2], text_box[3], int(h * (0.09 if vertical else 0.2)))
+    _last["px"] = font.size
     line_h = int(font.size * 1.04)
     y0 = text_box[1] + (text_box[3] - line_h * len(lines)) // 2 if vertical else (h - line_h * len(lines)) // 2
     for i, line in enumerate(lines):
         last = i == len(lines) - 1 and len(lines) > 1
         draw.text((text_box[0], y0 + i * line_h), line, font=font, fill=accent_rgb if last else (255, 255, 255))
+    return img
+
+
+def readable_at_18(px: int | None = None) -> bool:
+    """Does the last cover's text (or text `px` tall) still read at 18% of its size (the 18% rule)?"""
+    return (px if px is not None else _last["px"]) * 0.18 >= READABLE_PX
+
+
+def last_text_px() -> int:
+    return _last["px"]
+
+
+def fewer_words(text: str, most: int = 4) -> str:
+    """At most `most` words (the book's "3 elements or fewer": the subject, a short label, maybe an arrow). With a
+    "NAME: CLAIM" text the name stays and the claim is cut; otherwise the first words are kept. A last resort: the
+    pipeline first looks for a cover text that's already short enough."""
+    words = " ".join(str(text or "").split())
+    if len(words.split()) <= most:
+        return words
+    head, rest = _split(words) if ":" in words else ("", words)
+    hw, rw = head.split(), rest.split()
+    if hw and len(hw) < most - 1:
+        return f"{head}: {' '.join(rw[:most - len(hw)])}"
+    return " ".join(rw[:most])
+
+
+def focus_point(img: Image.Image, avoid: tuple[float, float, float, float] | None = None) -> tuple[int, int]:
+    """Where the subject most likely is: the busiest (most detailed) part of the picture, a little toward the
+    middle, outside `avoid` (a box in 0-1 fractions where the text goes)."""
+    w, h = img.size
+    small = img.convert("L").resize((48, 27) if w >= h else (27, 48), Image.Resampling.BILINEAR)
+    edges = small.filter(ImageFilter.FIND_EDGES).filter(ImageFilter.GaussianBlur(2))
+    sw, sh = edges.size
+    px = edges.load()
+    best, at = -1.0, (sw // 2, sh // 2)
+    for y in range(sh):
+        for x in range(sw):
+            fx, fy = (x + 0.5) / sw, (y + 0.5) / sh
+            if avoid and avoid[0] <= fx <= avoid[2] and avoid[1] <= fy <= avoid[3]:
+                continue
+            if min(fx, fy, 1 - fx, 1 - fy) < 0.1:
+                continue  # not on the very edge
+            centre = 1 - 0.6 * ((fx - 0.5) ** 2 + (fy - 0.5) ** 2) ** 0.5
+            score = px[x, y] * centre
+            if score > best:
+                best, at = score, (x, y)
+    return int((at[0] + 0.5) * w / sw), int((at[1] + 0.5) * h / sh)
+
+
+def _hue(rgb: tuple[int, int, int]) -> float:
+    import colorsys
+    return colorsys.rgb_to_hsv(*(c / 255 for c in rgb))[0]
+
+
+def photo_hue(path: Path | None) -> float | None:
+    """The picture's main colour as a hue (0-1), weighted toward its most colourful pixels; None for a grey
+    picture or none at all."""
+    if not path or not Path(path).exists():
+        return None
+    import colorsys
+    import math
+
+    img = Image.open(path).convert("RGB").resize((64, 36))
+    x = y = total = 0.0
+    for r, g, b in (img.get_flattened_data() if hasattr(img, "get_flattened_data") else img.getdata()):
+        hh, ss, vv = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        weight = ss * vv
+        x += math.cos(2 * math.pi * hh) * weight
+        y += math.sin(2 * math.pi * hh) * weight
+        total += weight
+    if total < 64 * 36 * 0.05:
+        return None
+    return (math.atan2(y, x) / (2 * math.pi)) % 1.0
+
+
+def contrast_accents(path: Path | None, choices=ACCENTS) -> dict[str, float]:
+    """Weights for the accent colours: the ones across the colour wheel from the picture's main colour (yellow or
+    orange on a blue space photo) come first, as the book's checklist asks. All equal for a grey picture."""
+    hue = photo_hue(path)
+    if hue is None:
+        return {c: 1.0 for c in choices}
+    out = {}
+    for c in choices:
+        d = abs(_hue(_hex(c)) - hue)
+        d = min(d, 1 - d)  # 0 = same colour, 0.5 = opposite
+        out[c] = round(0.15 + 4 * d ** 2, 3)
+    return out
+
+
+def _arrow_shape(draw: ImageDraw.ImageDraw, start: tuple[int, int], end: tuple[int, int], width: int,
+                 fill, outline=(255, 255, 255)) -> None:
+    import math
+
+    (x0, y0), (x1, y1) = start, end
+    ang = math.atan2(y1 - y0, x1 - x0)
+    head = width * 2.6
+    bx, by = x1 - head * math.cos(ang), y1 - head * math.sin(ang)
+
+    def poly(wd: float, hd: float, ext: float) -> list[tuple[float, float]]:
+        nx, ny = -math.sin(ang), math.cos(ang)
+        ex, ey = x1 + ext * math.cos(ang), y1 + ext * math.sin(ang)
+        hbx, hby = bx - ext * math.cos(ang), by - ext * math.sin(ang)
+        sx, sy = x0 - ext * math.cos(ang), y0 - ext * math.sin(ang)
+        return [(sx + nx * wd, sy + ny * wd), (hbx + nx * wd, hby + ny * wd), (hbx + nx * hd, hby + ny * hd),
+                (ex, ey), (hbx - nx * hd, hby - ny * hd), (hbx - nx * wd, hby - ny * wd),
+                (sx - nx * wd, sy - ny * wd)]
+
+    edge = max(4, width // 4)
+    draw.polygon(poly(width / 2 + edge, width * 1.35 + edge, edge), fill=outline)
+    draw.polygon(poly(width / 2, width * 1.35, 0), fill=fill)
+
+
+def _arrow(base, words: str, font_path, accent_rgb, size) -> Image.Image:
+    """A short label on an accent box and a big red arrow from it to the subject (the busiest part of the
+    picture, away from the label)."""
+    w, h = size
+    vertical = h > w
+    img = _vignette(_photo(base, size), strength=80)
+    lines = _wrap(words, 10 if vertical else 12, 2)
+    box = (int(w * 0.86), int(h * (0.16 if vertical else 0.3)))
+    font = _fit(lines, font_path, box[0], box[1], int(h * (0.09 if vertical else 0.17)))
+    _last["px"] = font.size
+    draw = ImageDraw.Draw(img)
+    x0, y0 = int(w * 0.06), int(h * (0.07 if vertical else 0.08))
+    line_h = int(font.size * 1.04)
+    widest = max(int(draw.textlength(line, font=font)) for line in lines)
+    pad = max(10, font.size // 6)
+    label = (x0 - pad, y0 - pad, x0 + widest + pad, y0 + line_h * len(lines) + pad // 2)
+    # the subject, well clear of the label, so the arrow is long enough to read at phone size
+    target = focus_point(img, avoid=(0, 0, min(0.9, label[2] / w + 0.18), min(0.9, label[3] / h + 0.18)))
+    draw.rounded_rectangle([label[0] + 6, label[1] + 6, label[2] + 6, label[3] + 6], radius=pad, fill=(0, 0, 0))
+    draw.rounded_rectangle(label, radius=pad, fill=accent_rgb)
+    for i, line in enumerate(lines):
+        draw.text((x0, y0 + i * line_h), line, font=font, fill=_ink(accent_rgb))
+    start = (min(label[2], max(label[0], target[0])) if not vertical else (label[0] + label[2]) // 2,
+             label[3] + pad)
+    # stop short of the subject so the arrow points at it without covering it
+    dx, dy = target[0] - start[0], target[1] - start[1]
+    dist = max(1.0, (dx * dx + dy * dy) ** 0.5)
+    stop = max(0.0, dist - min(w, h) * 0.09)
+    end = (int(start[0] + dx * stop / dist), int(start[1] + dy * stop / dist))
+    if stop > min(w, h) * 0.08:
+        _arrow_shape(draw, start, end, max(14, min(w, h) // 26), (230, 30, 30))
+    return img
+
+
+def _spotlight(base, words: str, font_path, accent_rgb, size) -> Image.Image:
+    """Mystery: the picture in near darkness except a soft circle of light on the subject, the text big at the
+    top (a tall cover) or bottom (a wide one)."""
+    w, h = size
+    vertical = h > w
+    photo = _photo(base, size)
+    text_zone = (0, 0, 1, 0.38) if vertical else (0, 0.62, 1, 1)
+    cx, cy = focus_point(photo, avoid=text_zone)
+    r = int(min(w, h) * 0.5)
+    small = Image.new("L", (w // 8, h // 8), 0)
+    ImageDraw.Draw(small).ellipse([(cx - r) // 8, (cy - r) // 8, (cx + r) // 8, (cy + r) // 8], fill=255)
+    light = small.filter(ImageFilter.GaussianBlur(max(2, r // 24))).resize((w, h), Image.Resampling.BICUBIC)
+    dark = ImageEnhance.Brightness(photo).enhance(0.28)
+    img = Image.composite(photo, dark, light)
+    lines = _wrap(words, 10 if vertical else 14, 2)
+    box = (int(w * 0.9), int(h * (0.24 if vertical else 0.3)))
+    font = _fit(lines, font_path, box[0], box[1], int(h * (0.1 if vertical else 0.2)))
+    _last["px"] = font.size
+    draw = ImageDraw.Draw(img)
+    line_h = int(font.size * 1.03)
+    y0 = int(h * 0.07) if vertical else h - int(h * 0.06) - line_h * len(lines)
+    stroke = max(4, font.size // 11)
+    for i, line in enumerate(lines):
+        x = (w - int(draw.textlength(line, font=font))) // 2
+        _two_tone(draw, x, y0 + i * line_h, line, font, accent_rgb, stroke, i == len(lines) - 1, 1)
     return img
 
 
