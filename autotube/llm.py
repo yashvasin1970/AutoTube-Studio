@@ -25,7 +25,7 @@ from .utils import TemporaryError, log
 class Scene(BaseModel):
     narration: str
     visual_queries: list[str] = []
-    subject: str = ""  # the exact machine, place or animal the line is about ("HAL Tejas Mk1A"), or ""
+    subject: str = ""  # the exact machine, place or animal the line is about ("Chandrayaan-3 Vikram lander"), or ""
     chapter: str = ""
     # animated "what if" videos (anim_spec.py): how the scene is drawn
     setting: str = ""
@@ -49,7 +49,7 @@ class VideoScript(BaseModel):
     scenes: list[Scene]
     ranking_title: str = ""  # ranked-list videos: short title shown at the top ("TOP 5 FASTEST JETS")
     hook_text: str = ""  # big on-screen text for the first seconds ("HEAT SHIELD SHREDDED / HOUSTON: FINE")
-    end_question: str = ""  # on screen for the last seconds, to get comments ("Would you land a Rafale on a highway?")
+    end_question: str = ""  # on screen for the last seconds, to get comments ("Would you ride Gaganyaan on its first crewed flight?")
     post_text: str = ""  # a YouTube channel post (Posts tab) announcing the video; link and hashtags are added
     music_mood: str = ""  # "tense", "epic" or "curious": the background music is picked to match
     versus_winner: str = ""  # "X vs Y" videos: "first" or "second" (the one the answer favours), else "none"
@@ -280,6 +280,17 @@ def format_brief(fmt: str, cfg: dict, pillar: dict | None = None) -> dict[str, A
     minutes = float(f.get("target_minutes", 8))
     return {"label": f"long-form YouTube video (about {minutes:g} minutes)",
             "seconds": int(minutes * 60), "words": int(minutes * 60 * 2.5)}
+
+
+def short_length_test(brief: dict[str, Any], cfg: dict) -> dict[str, Any]:
+    """formats.short.length_test: [25, 40] makes Shorts take turns at these lengths (seconds), so the weekly
+    insights can compare them (its length groups: under 30 s, 30-44 s, 45-59 s). [] or unset: no test."""
+    lengths = [int(x) for x in (cfg["formats"]["short"].get("length_test") or []) if int(x) > 0]
+    if len(lengths) < 2:
+        return brief
+    secs = int(variety.pick("short_length", {str(x): 1.0 for x in lengths}, avoid=1))
+    return {**brief, "label": f"YouTube Short (vertical video, about {secs} seconds)",
+            "seconds": secs, "words": int(secs * 2.6)}
 
 
 # ---------------------------------------------------------------- Claude backend
@@ -773,10 +784,10 @@ heard over it. Rate every frame:
   (soft focus on the subject, only a blurred background, the subject cut off by the frame edge). Calm empty sky
   or space is fine if it is sharp.
 - When a line starts with "[shows: NAME]", that shot should show that exact machine, place or animal. A clearly
-  different model of the same kind is close, not good (an F-16 or a MiG-21 for "HAL Tejas", a Tomahawk for
-  "BrahMos", an American carrier for "INS Vikrant", another truck-mounted rocket launcher for "Pinaka"); viewers
+  different model of the same kind is close, not good (a Falcon 9 for "PSLV", a Saturn V for "LVM3", a NASA rover
+  for "Pragyan", Hubble for "James Webb"); viewers
   who know the subject notice, so it's swapped when something better exists. A different kind of thing is bad
-  (a space rocket or a submarine for a truck-mounted launcher). If you can't tell which model it is, judge it as
+  (a fighter jet or a satellite for a rocket launch). If you can't tell which model it is, judge it as
   usual.
 Also give best_thumbnail: the index of the most striking frame that clearly shows the video's main subject
 (use a "good" frame). Return each index exactly once."""]
@@ -807,7 +818,7 @@ Already covered on the channel (do not repeat or overlap closely):
 {WINNING_FORMAT}
 
 Suggest {count} fresh, specific video ideas this audience would click, spread across the pillars. {formats}
-Each "topic" is the video's question or problem in a few words (e.g. "Why Tejas is built to be unstable");
+Each "topic" is the video's question or problem in a few words (e.g. "Why Chandrayaan-3 landed near the Moon's south pole");
 "angle" is one sentence with the surprising answer or takeaway. Prefer well-documented facts and subjects that
 stock footage can show.{SHORT_TOPIC}
 Factual and brand-safe: no misinformation, no inflammatory or partisan takes on wars or conflicts."""
@@ -843,7 +854,7 @@ Topics the channel already covered (do not repeat them or overlap closely):
 
 Pick ONE fresh, specific topic for this pillar that would make the audience stop scrolling and suits the format.
 Prefer topics whose key facts are well established and verifiable, and that ordinary stock footage can illustrate.{shape}
-"topic" is the video's question or problem in a few words (e.g. "Why Tejas is built to be unstable").
+"topic" is the video's question or problem in a few words (e.g. "Why Chandrayaan-3 landed near the Moon's south pole").
 "angle" is one sentence with the surprising answer or takeaway.{SHORT_TOPIC if fmt == "short" else ""}"""
         idea, _ = self.backend.json_call([{"role": "user", "content": prompt}], TOPIC_SCHEMA, TopicIdea,
                                          system=WRITER_SYSTEM, max_tokens=8000, effort="low")
@@ -874,6 +885,7 @@ No intro or outro."""
         schema = ANIM_SCRIPT_SCHEMA if animated else SCRIPT_SCHEMA
         brief = format_brief(fmt, self.cfg, pillar)
         if fmt == "short":
+            brief = short_length_test(brief, self.cfg)
             # This Short's own packaging (see TITLE_FORMS): never the same title form as the last Short, nor the
             # same opening or story shape as the last two. Drawn Shorts keep their what-if opening and shape.
             form = variety.pick("title_form", {k: w for k, (w, _) in TITLE_FORMS.items()}, avoid=1)
@@ -896,9 +908,12 @@ No intro or outro."""
 - Scene 1 is the hook: one line of at most 10 words (under 2 seconds spoken), in this video's opening style
   (below), creating instant curiosity or tension. Viewers decide to swipe in the first second, so the most
   surprising concrete detail goes first. No greeting, no "did you know", no "in this video".
-- Scene 1 SHOWS the main subject from the very first frame, in action: the jet, the missile, the crow, not a slow
-  scene that builds up to it (footage: its first visual_queries phrase names the subject doing something, e.g.
-  "Rafale takeoff", "BrahMos missile launch", "crow close up"; a drawn scene: the subject's prop or icon is in it).
+  Before you write it, draft five different hooks for this video (the most surprising number; a danger or close
+  call; a contradiction of what people assume; a sharp question; the strangest concrete detail), then use the one
+  a scrolling viewer could least ignore that the video fully pays off.
+- Scene 1 SHOWS the main subject from the very first frame, in action: the rocket, the spacecraft, the telescope, not a
+  slow scene that builds up to it (footage: its first visual_queries phrase names the subject doing something,
+  e.g. "PSLV launch", "Chandrayaan-3 lander touchdown", "James Webb telescope mirror unfolding"; a drawn scene: the subject's prop or icon is in it).
   It's the main reason viewers stay past the first second (measured on this channel: 54% stay on the best Shorts,
   41% on the rest).
 - Every line must earn its place: if a line only adds background, cut it. No slow start, no recap at the end.
@@ -915,7 +930,8 @@ No intro or outro."""
 - The last line pays the video off and flows naturally back into the first line, so the Short loops; or it
   asks the viewer one short question that's easy to answer in a comment.
 - Title (this replaces the general title rule below for Shorts): name the system or thing exactly as it's known
-  (BrahMos, Tejas, Akashteer, Rudram, INS Vikrant, Chandrayaan-3), with "India's" before it when that helps, in
+  (Chandrayaan-3, Aditya-L1, Gaganyaan, James Webb, Voyager 1, Sagittarius A*), with "India's" before it when that
+  helps, in
   this form: {TITLE_FORMS[form][1]}
   An "X vs Y" comparison keeps its two names first, whatever the form. All 5 title_options follow this form,
   each built on a different detail. The final scene must fully pay the title off. Never "wait for it", "watch
@@ -923,8 +939,8 @@ No intro or outro."""
 - No calls to action ("subscribe", "follow for more").
 - Loop ending: Shorts replay automatically, and replays count as views. After the final scene delivers the
   payoff, its last words lead straight back into the first line, so the end flows into the start without a
-  seam. E.g. first line "India lands fighter jets on public highways." and last line "...and that's exactly
-  why" (the video restarts:) "India lands fighter jets on public highways." The last line must still make sense
+  seam. E.g. first line "Voyager 1 is still calling home after 47 years." and last line "...and that's
+  exactly why" (the video restarts:) "Voyager 1 is still calling home after 47 years." The last line must still make sense
   on its own; never end on "watch again" or a cliffhanger the video doesn't answer.
 - "chapter" is an empty string for every scene.
 
@@ -954,11 +970,11 @@ narration in total. Aim for roughly {scenes_hint} scenes.
 Long videos are found through YouTube search, not the Shorts feed, and keep getting found for months. So for
 this video the metadata rules below change like this:
 - title: built on the exact phrase people type into YouTube search, with the subject's name in the first few
-  words: "How Does BrahMos Work?", "Why Is Tejas Built to Be Unstable?", "How India's Agni-5 Hits a Target 5,000
-  km Away". A clear how/why question beats a clever one; still under 70 characters and still honest.
+  words: "How Does the James Webb Telescope Work?", "Why Did Chandrayaan-3 Land Near the South Pole?", "How
+  Aditya-L1 Watches the Sun From 1.5 Million km Away". A clear how/why question beats a clever one; still under 70 characters and still honest.
 - description: 4-6 sentences. The first sentence contains the main search phrase word for word (e.g. "How does
-  BrahMos work?") and says what the video answers. Then work in 3-5 related things people also search for,
-  naturally (other names, the numbers, comparisons such as "BrahMos vs Tomahawk"). Still no hashtags or links.
+  the James Webb telescope work?") and says what the video answers. Then work in 3-5 related things people also search for,
+  naturally (other names, the numbers, comparisons such as "Webb vs Hubble"). Still no hashtags or links.
 - tags: start with the exact search phrases (the main one first), then the broad ones."""
 
         if animated:
@@ -1000,48 +1016,48 @@ Writing rules:
 - No emojis, hashtags, stage directions, URLs or speaker labels inside narration.
 - visual_queries: 1-3 footage search phrases per scene, each 1-4 plain words naming something real and
   visible that matches the line. When the line is about a specific aircraft, missile, ship, submarine, rocket,
-  spacecraft, place or animal, the FIRST phrase names it the way an encyclopedia would ("HAL Tejas",
-  "BrahMos missile launch", "INS Vikrant", "PSLV launch", "Chandrayaan-3 lander", "Sukhoi Su-30MKI"): that finds
-  real footage and photos of it. The other phrases are generic stock footage ("fighter jet takeoff", "warship sea",
+  spacecraft, place or animal, the FIRST phrase names it the way an encyclopedia would ("PSLV launch",
+  "Chandrayaan-3 lander", "James Webb telescope", "Aditya-L1", "Perseverance rover"): that finds
+  real footage and photos of it. The other phrases are generic stock footage ("rocket launch night", "galaxy timelapse",
   "octopus underwater", "city night timelapse"). No logos, politicians, celebrities, on-screen text or abstract
   ideas.
 - subject: when the line is about one specific aircraft, missile, ship, submarine, rocket, spacecraft, vehicle,
-  place or animal, its exact name with the variant if the line names one ("HAL Tejas Mk1A", "BrahMos-ER", "INS
-  Arihant", "Antonov An-225"); viewers notice when a different jet or missile is shown. "" when the line isn't
+  place or animal, its exact name with the variant if the line names one ("Chandrayaan-3 Vikram lander", "PSLV-C57",
+  "James Webb Space Telescope", "Voyager 1"); viewers notice when a different rocket or probe is shown. "" when the line isn't
   about one specific thing.
 - callout: the one key number of the line, shown big on screen as the narrator says it: the number with its
   unit in capitals, 1-3 words ("MACH 2.8", "45,000 TONNES", "290 KM", "3X FASTER", "-40°C"). The number must be
   in that scene's narration. Only for numbers that make the point hit harder; at most one scene in three; never
   in scene 1; "" everywhere else. (Animated videos: follow the animated rules above instead.)
 - Ranked lists: if the video counts down a ranked list ("top 5", "deadliest", "ranked by"), set ranking_title
-  to a short on-screen title of 2-6 words (e.g. "TOP 5 FASTEST FIGHTER JETS"). On the first scene of each item,
+  to a short on-screen title of 2-6 words (e.g. "TOP 5 FASTEST SPACECRAFT"). On the first scene of each item,
   set rank to its place in the countdown (count down: 5, 4, 3, 2, 1) and rank_label to the item's short name
-  (1-3 words, e.g. "Rafale"). Every other scene has rank 0 and rank_label "".
+  (1-3 words, e.g. "Parker Probe"). Every other scene has rank 0 and rank_label "".
   If the video is not a ranked list, ranking_title is "" and every scene has rank 0.
 
 Metadata rules:
 - title_options: before choosing the title, write 5 genuinely different titles for this video, each from a
   different angle: the question itself; a number; the single most surprising concrete detail; the stakes or
-  danger; a contrast ("India's Rafale does this, France's can't"). Each follows the title rule below. Then pick
+  danger; a contrast ("Webb sees what Hubble never could"). Each follows the title rule below. Then pick
   the strongest as "title": the one that gives the most specific reason to click and that the video fully pays
   off. Prefer titles with one unexpected concrete detail that makes the subject far more interesting (MrBeast's
   example: "I spent 50 hours in ketchup" beats "I spent 50 hours in my front yard" for the same effort).
   Idea, title and thumbnail decide most of a video's views, so take the most care here.
-- title: under 70 characters. Either the question itself ("Why Is India's Tejas Built to Be Unstable?") or a
+- title: under 70 characters. Either the question itself ("Why Did India Land Near the Moon's South Pole?") or a
   dramatic problem ("The Mars Rover That May Have to Rip Off Its Own Wheels"). (A Short follows the Short title
   rule above: always a Why/How question about one named system.) Never use "Explained",
   "Everything about", "All you need to know" or news-headline wording ("signs deal", "successful test",
-  "just launched"). A ranked countdown may keep its ranking, ideally with stakes ("Which Indian Missile Is
+  "just launched"). A ranked countdown may keep its ranking, ideally with stakes ("Which Spacecraft Is
   Fastest? Top 5 Ranked"). Honest: the video must pay the title off, with no absolute claims the facts don't
-  back up ("Why Pralay Is So Hard to Intercept", not "Why Nothing Can Stop Pralay"). No hashtags or emojis.
+  back up ("Why Black Holes Are So Hard to Photograph", not "Why Nobody Can See a Black Hole"). No hashtags or emojis.
 - hook_text: the big text on screen for the first two seconds: 2-7 words, in capitals, that NAME the subject and
   state the tension, so a viewer knows what this is in one glance. Optionally a second line after " / " that
-  twists it, e.g. "RAFALE ON A HIGHWAY / ON PURPOSE", "TEJAS: BUILT UNSTABLE" or "CROWS NEVER FORGET / A FACE".
-  It must be literally true (tension, not hype: "BRAHMOS: HARD TO INTERCEPT", not "UNSTOPPABLE"). Different from
+  twists it, e.g. "VOYAGER 1 / STILL CALLING HOME", "WEBB: COLDER THAN SPACE" or "A STAR / EATEN ALIVE".
+  It must be literally true (tension, not hype: "ADITYA-L1: STARING AT THE SUN", not "IMPOSSIBLE MISSION"). Different from
   the title; no emojis.
 - end_question: one specific question shown big on screen during the last seconds, to get viewers commenting:
-  4-10 words about this video's subject, easy to answer with a word or an opinion, e.g. "Would you land a Rafale
-  on a highway?", "Which missile would you pick: BrahMos or Pralay?". Never "like and subscribe", "comment below"
+  4-10 words about this video's subject, easy to answer with a word or an opinion, e.g. "Would you ride
+  Gaganyaan on its first flight?", "Which would you send to Mars: a rover or a helicopter?". Never "like and subscribe", "comment below"
   or a question about the channel. It also becomes the channel's first comment under the video.
 - description: 2-3 sentences summarising the video for search; no hashtags or links.
 - tags: 10-15 search tags, mixing broad and specific.
@@ -1049,11 +1065,11 @@ Metadata rules:
 - thumbnail_text_options: 3 different cover texts (each 2-4 words, following the thumbnail_text rule below),
   each from a different angle; the first one is exactly thumbnail_text.
 - thumbnail_text: 2-4 punchy words for the thumbnail that NAME the subject, so the cover alone says what the video
-  is about, e.g. "BRAHMOS: HARD TO STOP", "PRALAY DODGES RADAR", "CROWS NEVER FORGET". Literally true, like the
+  is about, e.g. "VOYAGER: STILL TALKING", "WEBB SEES THE PAST", "THE SUN'S BLIND SPOT". Literally true, like the
   hook. The last word or two are highlighted, so put the strongest word last.
 - music_mood: the background music that fits the story: "tense" (danger, stealth, a close call, hard to stop),
   "epic" (power, records, launches, national pride) or "curious" (a puzzle, nature, everyday science).
-- versus_winner: only when the title compares two things ("BrahMos vs Tomahawk: ..."): "first" or "second" for
+- versus_winner: only when the title compares two things ("Webb vs Hubble: ..."): "first" or "second" for
   the one the video's answer clearly favours (first = named first in the title); "none" for a tie, an answer that
   depends, or any video that isn't an "X vs Y" comparison. The thumbnail ticks the winner.
 - turn_scene: the number of the scene (counting from 0) where the story turns: the first line of the answer,
@@ -1073,7 +1089,7 @@ Metadata rules:
             log.info("Script still has phrases that sound AI-written: %s", ", ".join(tells))
         target = brief["words"]
         too_short = fmt == "long" and words < 0.85 * target  # models tend to write long scripts short
-        too_long = words > 2.0 * target
+        too_long = words > (1.35 if fmt == "short" else 2.0) * target  # a Short's length is tested: keep it near
         if too_short or too_long:
             log.info("Script length %d words vs target %d; asking %s to revise.", words, target, self.name)
             fix = (f"That draft has {words} spoken words but the target is about {target}. "
@@ -1122,7 +1138,7 @@ def vary_title(title: str, options: list[str] | None, form: str, recent_titles: 
     """A Short's title in this video's title form (TITLE_FORMS) that doesn't start like a recent title (channel
     check, 7 Dec 2026: 22 of 30 titles opened with Why or How, often "How Did India" / "Why Does India"). The
     writer's pick if it fits; else the first of its other options that does; else the best compromise. An added
-    second sentence after a question ("Why Is Tejas Unstable? The Reason Is Genius") is cut."""
+    second sentence after a question ("Why Is Venus So Hot? The Reason Is Genius") is cut."""
     picks: list[str] = []
     for p in [title] + list(options or []):
         p = " ".join(str(p or "").split())
