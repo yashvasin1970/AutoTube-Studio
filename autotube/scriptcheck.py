@@ -147,7 +147,8 @@ mechanisms. For each:
 For each contradicted or unsupported claim inside a scene, write fixed_line: that scene's WHOLE narration,
 rewritten in the same voice and about the same length, so it says only what the notes support (use the notes'
 figure, or make the line less specific). If the title or hook text is contradicted, give a corrected fixed_title or
-fixed_hook in the same style; otherwise leave them "". Keep the story and its "wait, HOW?" turn intact."""
+fixed_hook in the same style; otherwise leave them "". Keep the story and its "wait, HOW?" turn intact.
+Viewers never see the notes: a fixed line, title or hook never mentions them, the research or any sources."""
     try:
         res, _ = writer.backend.json_call([{"role": "user", "content": prompt}], FACT_SCHEMA, FactReport,
                                           system=FACT_SYSTEM, max_tokens=12000)
@@ -161,6 +162,8 @@ fixed_hook in the same style; otherwise leave them "". Keep the story and its "w
     for c in res.claims:
         if c.verdict not in ("unsupported", "contradicted"):
             continue
+        if mentions_notes(c.fixed_line):  # "...according to the notes": unusable on screen
+            c.fixed_line = ""
         entry = {"scene": c.scene, "claim": c.claim, "verdict": c.verdict, "evidence": c.evidence}
         if 0 <= c.scene < len(script.scenes) and c.fixed_line.strip():
             old = script.scenes[c.scene].narration
@@ -175,6 +178,11 @@ fixed_hook in the same style; otherwise leave them "". Keep the story and its "w
             report["unfixed"].append(entry)
         else:
             report["unsupported"].append(entry)
+    if mentions_notes(res.fixed_title):  # 15 Dec 2026: "What 9G Refers To According to the Notes" went out
+        log.warning("Fact check's title fix mentions its notes, so it isn't used: %s", res.fixed_title)
+        res.fixed_title = ""
+    if mentions_notes(res.fixed_hook):
+        res.fixed_hook = ""
     if res.fixed_title.strip() and res.fixed_title.strip() != script.title:
         report["fixed"].append({"scene": -1, "claim": script.title, "after": res.fixed_title.strip(),
                                 "verdict": "contradicted"})
@@ -189,6 +197,17 @@ fixed_hook in the same style; otherwise leave them "". Keep the story and its "w
              report["checked"], report["supported"], len(report["fixed"]), len(report["unfixed"]),
              len(report["unsupported"]))
     return report
+
+
+_NOTES = re.compile(r"\b(?:according to|per|from|in|based on)\s+(?:the|these|our|my)?\s*(?:research\s+)?"
+                    r"(?:notes|research|sources?)\b|\bresearch notes\b|\bthe notes (?:say|said|show|state)",
+                    re.I)
+
+
+def mentions_notes(text: str) -> bool:
+    """A line written for viewers that talks about the fact-checker's notes or sources ("...According to the
+    Notes"): it can't go on screen or into a title."""
+    return bool(_NOTES.search(text or ""))
 
 
 def _numbers(text: str) -> set[str]:
