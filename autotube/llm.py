@@ -130,7 +130,7 @@ WRITER_SYSTEM = (
 )
 
 # The channel's repeatable format: one specific science/space question, one clear answer, evidence, and a payoff.
-WINNING_FORMAT = """Use the same recognizable storytelling format across all three Space + Science pillars:
+WINNING_FORMAT = """Use the same recognizable storytelling format across all of the channel's pillars:
 - Build each video around ONE specific question a curious viewer would genuinely ask. Avoid broad overviews,
   generic "X explained" titles and routine news recaps.
 - Open with the most surprising verified detail or the exact question. Name the subject immediately; no greeting,
@@ -174,13 +174,13 @@ TITLE_FORMS = {  # name: (weight, rule)
   Chandrayaan-3 Touched the Moon", "The Night ISRO Lost Contact With Vikram"."""),
     # 16 Dec 2026, from "100 Viral Video Ideas" (Jon Youshaei): title shapes that beat their channels' averages.
     "what_happened": (0.1, """starts "What Happens When", "What Happened When" or "What Happens Inside", about
-  one real event or place, e.g. "What Happened When the USA Nuked Space", "What Happens Inside ISRO Mission Control
-  Before a Landing". Only about something that really happened or really happens."""),
-    "wrong_about": (0.07, """says science changed its mind, "We Were Wrong About ..." or "Scientists Were Wrong
+  one real event or place, e.g. "What Happens Inside a Jet Engine When a Bird Hits It", "What Happened When the
+  USA Nuked Space". Only about something that really happened or really happens."""),
+    "wrong_about": (0.07, """says experts changed their minds, "We Were Wrong About ..." or "Engineers Were Wrong
   About ...", e.g. "We Were Wrong About Where Gold Comes From". ONLY when the research notes show a real change in
-  what scientists think; otherwise use a plain statement of what the subject does that sounds impossible."""),
-    "beneath": (0.08, """reveals what's hidden under, inside or behind the subject: "What Lies Beneath Europa's
-  Ice", "What's Inside a Neutron Star", "The Hidden Side of the Moon We Never See". The video must show it."""),
+  what experts think; otherwise use a plain statement of what the subject does that sounds impossible."""),
+    "beneath": (0.08, """reveals what's hidden under, inside or behind the subject: "What Lies Beneath INS
+  Vikrant's Flight Deck", "What's Inside a Scramjet", "What Lies Beneath Europa's Ice". The video must show it."""),
 }
 OPENINGS = {  # how the first line works
     "object": """Point at the thing itself with one concrete claim, as if it's on screen: "This telescope is colder
@@ -195,15 +195,17 @@ OPENINGS = {  # how the first line works
   faced, only if the research notes name one; if they don't, open on a real moment instead.""",
     "question": """Ask one sharp question that names the subject, in different words from the title.""",
     # 16 Dec 2026, from "10 Intro Templates" (Jon Youshaei): hook types the channel hadn't used yet.
-    "guess": """Challenge the viewer to guess: "Guess which planet would float in a bathtub." Then show the
-  answer by the end, never right away. Only for a guess with one clear, true answer.""",
-    "if_then": """One "if X, then Y" insight that flips how the viewer sees the subject: "If the Sun vanished
-  right now, you'd still see it for eight minutes." True, with the reason given in the video.""",
-    "unknown": """Start from what scientists still can't explain, or what they got wrong until recently:
-  "Scientists still can't say where Earth's gold came from." Only an open question or a real change of view the
-  research notes support.""",
-    "quick_promise": """Promise a quick, concrete understanding: "In 40 seconds you'll know how Webb sees the
-  past." Use the Short's real length, and the video must fully deliver it.""",
+    "guess": """Challenge the viewer to guess: "Guess which Indian fighter was designed to be unstable." or
+  "Guess which planet would float in a bathtub." Then show the answer by the end, never right away. Only for a
+  guess with one clear, true answer.""",
+    "if_then": """One "if X, then Y" insight that flips how the viewer sees the subject: "When a pilot pulls 9 G,
+  the pilot's blood weighs nine times as much." or "If the Sun vanished right now, you'd still see it for eight minutes."
+  True, with the reason given in the video.""",
+    "unknown": """Start from what experts still can't explain or solve, or what they got wrong until recently:
+  "Scientists still can't say where Earth's gold came from." Only an open question, an unsolved engineering
+  problem or a real change of view the research notes support.""",
+    "quick_promise": """Promise a quick, concrete understanding: "In 40 seconds you'll know how a scramjet keeps
+  its flame lit." Use the Short's real length, and the video must fully deliver it.""",
 }
 SHAPES = {  # how the story is built around the one mechanism
     "turn": """Around the middle (40-60% of the way in) comes ONE "wait, HOW?" turn: a short line that flips what the
@@ -901,8 +903,8 @@ Prefer topics whose key facts are well established and verifiable, and that ordi
 "angle" is one sentence with the surprising answer or takeaway.{SHORT_TOPIC if fmt == "short" else ""}
 Picture the thumbnail BEFORE you settle on the topic (MrBeast sketches it before an idea goes on the calendar: if
 the thumbnail is weak, the idea is weak). "thumbnail" is one line: the one striking thing on the cover (a real
-object, place or image stock footage can show) and a 1-4 word label, e.g. "Saturn's rings edge-on, label: RINGS
-VANISHING". If no strong thumbnail comes to mind for a topic, pick a different topic."""
+object, place or image stock footage can show) and a 1-4 word label, e.g. "a Tejas banking hard, label: UNSTABLE
+ON PURPOSE" or "Saturn's rings edge-on, label: RINGS VANISHING". If no strong thumbnail comes to mind for a topic, pick a different topic."""
         idea, _ = self.backend.json_call([{"role": "user", "content": prompt}], TOPIC_SCHEMA, TopicIdea,
                                          system=WRITER_SYSTEM, max_tokens=8000, effort="low")
         return idea
@@ -1024,8 +1026,8 @@ this video the metadata rules below change like this:
 - title: built on the exact phrase people type into YouTube search, with the subject's name in the first few
   words: "How Does BrahMos Work?", "Why Is Tejas Built to Be Unstable?", "How India's Agni-5 Hits a Target 5,000
   km Away". A clear how/why question beats a clever one; still under 70 characters and still honest. A video
-  that covers a complete set may be titled "Every ...": "Every Moon Landing Attempt Since 1959", "Every Time
-  Apollo Almost Failed" (it must really cover every one).
+  that covers a complete set may be titled "Every ...": "Every Fighter Jet the IAF Has Flown", "Every Moon
+  Landing Attempt Since 1959" (it must really cover every one).
 - description: 4-6 sentences. The first sentence contains the main search phrase word for word (e.g. "How does
   BrahMos work?") and says what the video answers. Then work in 3-5 related things people also search for,
   naturally (other names, the numbers, comparisons such as "BrahMos vs Tomahawk"). Still no hashtags or links.
@@ -1144,6 +1146,9 @@ Metadata rules:
 
         if cover:
             prompt += f"\n- The cover planned for this video when its topic was picked: {cover}. Build thumbnail_text on it."
+        rule = viewer_name_rule(self.cfg, "post")
+        if rule:
+            prompt += "\n" + rule.replace("- ", "- In post_text only: ", 1)
         if outro and fmt == "short":
             prompt += ("\n- This Short ends with the channel's outro line, which the app adds after your last line. So end"
                        " on the payoff itself: no loop back to the first line and no question for the comments.")
@@ -1326,6 +1331,22 @@ def clean_end_question(text: str) -> str:
     words = text.split()[:12]
     text = " ".join(words).rstrip(",:;-")
     return text if text.endswith("?") else (text.rstrip(".!") + "?" if len(words) >= 3 else "")
+
+
+def viewer_name_rule(cfg: dict, what: str) -> str:
+    """A prompt line for the name the channel calls its viewers (channel.viewer_name), used now and then; "" when
+    none is set."""
+    name = " ".join(str((cfg.get("channel") or {}).get("viewer_name") or "").split())
+    if not name:
+        return ""
+    return (f'- The channel calls its viewers "{name}". Now and then (about one {what} in 4, never in every one), '
+            f'address them by it, e.g. "{name}, which one would you pick?". Never as a call to subscribe.')
+
+
+def topic_areas(cfg: dict) -> str:
+    """The channel's topic areas (its pillar names), for prompts: "Engines & Propulsion, Fighter Jets ..."."""
+    names = [str(p.get("name")) for p in (cfg.get("channel") or {}).get("pillars") or [] if p.get("name")]
+    return ", ".join(names) or "the channel's subjects"
 
 
 def clean_post(text: str) -> str:

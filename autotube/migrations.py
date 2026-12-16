@@ -85,6 +85,24 @@ GOLD_SEARCHES = ["Indian defence technology", "fighter jet explained", "jet engi
 LONG_DAYS = "[mon, wed, fri]"
 PILLAR_NAMES = ["Engines & Propulsion", "Fighter Jets & Aircraft", "Missiles & Strategic Systems",
                 "Navy & Launch Vehicles"]
+SPACE_ID = "2026-12-16-space-pillar"
+SPACE_NAME = "Space & ISRO Missions"
+# 16 Dec 2026, the user: "switch to defence ... but also make space related things". Defence stays the main niche;
+# space comes back as one smaller pillar (weight 1 of 8: about one video in 8, plus the timely space events).
+SPACE_PILLAR = '''    - name: "Space & ISRO Missions"
+      description: "How space missions actually work, India's first: Chandrayaan, Mangalyaan, Aditya-L1 and Gaganyaan, the great missions of NASA and others (Apollo, Voyager, Webb), and the dated sky events and space mysteries viewers ask about. One mechanism or one surprising true fact per video, with its real numbers."
+      category_id: 28
+      fallback_visuals: ["rocket launch", "spacecraft in orbit", "moon surface", "mission control", "earth from space"]
+      short_seconds: 50
+      follow_text: "Follow for aerospace and space tech"
+      weight: 1                    # space Shorts drew fewer views in the 16 Dec 2026 audit, so a smaller share
+      short_style: footage
+      providers: ["nasa", "commons", "pixabay", "pexels"]
+      series: "Space Files"
+      playlist_title: "Space & ISRO Missions"
+      playlist_description: "Chandrayaan, Mangalyaan, Apollo and more: how space missions actually work."
+'''
+SPACE_AUDIENCE = ", and India's space missions"
 _KEEP_KEYS = ("name", "language", "language_name")  # the channel's own identity stays as the user set it
 
 
@@ -175,7 +193,52 @@ def defence_niche(text: str) -> tuple[str, list[str]]:
     return text, changes
 
 
-MIGRATIONS: list[tuple[str, Callable[[str], tuple[str, list[str]]]]] = [(DEFENCE_ID, defence_niche)]
+def space_pillar(text: str) -> tuple[str, list[str]]:
+    """config.yaml's text with the space pillar added after the channel's last pillar, and the audience naming
+    India's space missions. A channel that already has it is left as it is."""
+    data = yaml.safe_load(text) or {}
+    channel = data.get("channel") or {}
+    names = [p.get("name") for p in channel.get("pillars") or [] if isinstance(p, dict)]
+    if SPACE_NAME in names or not names:
+        return text, []
+    span = _block(text, "channel")
+    if not span:
+        return text, []
+    block = text[span[0]:span[1]]
+    # the pillars list ends at the last line that's indented deeper than "  pillars:"
+    lines = block.split("\n")
+    start = next(i for i, line in enumerate(lines) if re.match(r"^\s+pillars:", line))
+    base = len(lines[start]) - len(lines[start].lstrip())
+    end = start + 1
+    for i in range(start + 1, len(lines)):
+        line = lines[i]
+        if line.strip() and len(line) - len(line.lstrip()) <= base:
+            break
+        if line.strip():
+            end = i + 1
+    lines[end:end] = SPACE_PILLAR.rstrip("\n").split("\n")
+    block = "\n".join(lines)
+    changes = ["a space pillar (Space & ISRO Missions, about one video in 8)"]
+    audience = channel.get("audience")
+    if isinstance(audience, str) and not re.search(r"\bspace\b", audience, re.I):
+        m = re.search(r"^(\s+audience:\s*)(\"[^\n]*\")[ \t]*$", block, re.M)
+        if m:
+            new = json.dumps(audience + SPACE_AUDIENCE, ensure_ascii=False)
+            block = block[:m.start(2)] + new + block[m.end(2):]
+            changes.append("audience: adds India's space missions")
+    return text[:span[0]] + block + text[span[1]:], changes
+
+
+def _has_space(text: str) -> bool:
+    try:
+        pillars = ((yaml.safe_load(text) or {}).get("channel") or {}).get("pillars") or []
+    except yaml.YAMLError:
+        return False
+    return SPACE_NAME in [p.get("name") for p in pillars if isinstance(p, dict)]
+
+
+MIGRATIONS: list[tuple[str, Callable[[str], tuple[str, list[str]]]]] = [(DEFENCE_ID, defence_niche),
+                                                                        (SPACE_ID, space_pillar)]
 
 
 def _already_defence(text: str) -> bool:
@@ -183,7 +246,8 @@ def _already_defence(text: str) -> bool:
         pillars = ((yaml.safe_load(text) or {}).get("channel") or {}).get("pillars") or []
     except yaml.YAMLError:
         return False
-    return [p.get("name") for p in pillars if isinstance(p, dict)] == PILLAR_NAMES
+    names = [p.get("name") for p in pillars if isinstance(p, dict)]
+    return names[:len(PILLAR_NAMES)] == PILLAR_NAMES  # the space pillar may follow (SPACE_ID)
 
 
 def run(path: Path | None = None) -> list[str]:
@@ -200,14 +264,15 @@ def run(path: Path | None = None) -> list[str]:
         except (OSError, yaml.YAMLError) as exc:
             log.warning("Config update %s not applied: config.yaml can't be read (%s)", mig_id, exc)
             continue
-        if mig_id == DEFENCE_ID and _already_defence(before):
+        if (mig_id == DEFENCE_ID and _already_defence(before)) or (mig_id == SPACE_ID and _has_space(before)):
             _remember(mig_id, "already set")
             continue
         backup = data_home() / f"config.before-{mig_id}.yaml"
         try:
             after, changes = edit(before)
             loaded = yaml.safe_load(after)
-            if not isinstance(loaded, dict) or (mig_id == DEFENCE_ID and not _already_defence(after)):
+            if not isinstance(loaded, dict) or (mig_id == DEFENCE_ID and not _already_defence(after)) or (
+                    mig_id == SPACE_ID and not _has_space(after)):
                 raise ValueError("the edited file didn't load as expected")
             backup.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, backup)

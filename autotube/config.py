@@ -26,16 +26,21 @@ DEFAULTS: dict[str, Any] = {
         # Brand sayings (16 Dec 2026, Codie Sanchez: "words that identify them, like a sports team"): one of these
         # closes the description of about one video in sayings_every, never the same one twice in a row. A line
         # repeated on every video reads as mass produced (channel check, 7 Dec 2026), so they rotate. [] = off.
-        "sayings": ["Look up. Then look closer.", "Every star has a story.", "Stay curious, Horizon crew."],
+        "sayings": ["Look up. Then look closer.", "Every machine has a story.", "Stay curious, Horizon Crew."],
         "sayings_every": 3,
         # Outro lines (16 Dec 2026, user's pick): one is spoken as the last line of about one video in
         # outro_every (0 turns them off), never the same one twice in a row. A line with "you know why" is used
         # only after a "Why..." title. A Short with an outro ends on its payoff instead of looping back.
-        "outros": ["The universe isn't done surprising us. Neither are we.", "Keep looking up.",
-                   "Somewhere out there, the next answer is waiting.", "That's one more secret the sky gave up.",
-                   "The horizon is just where the next question starts.",
+        # A line can be {"text": ..., "pillars": [...]} to be used only in those topic areas.
+        "outros": [{"text": "The universe isn't done surprising us. Neither are we.",
+                    "pillars": ["Space & ISRO Missions"]},
+                   "Keep looking up.", "Somewhere out there, the next answer is waiting.",
+                   "That's one more secret the sky gave up.", "The horizon is just where the next question starts.",
                    "Now you know why. Next time, we find out how."],
         "outro_every": 3,
+        # What the channel calls its viewers (16 Dec 2026, the user's pick): used now and then in the channel's
+        # posts, polls, comment replies and milestone posts, never in the videos themselves. "" = none.
+        "viewer_name": "Horizon Crew",
     },
     "llm": {"provider": "claude", "research": True,
             "gemini_model": "gemini-3.6-flash", "gemini_fallback_models": ["gemini-3.5-flash-lite", "gemini-3.8-flash"],

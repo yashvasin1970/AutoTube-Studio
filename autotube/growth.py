@@ -64,8 +64,9 @@ DEFAULTS = {
     # views of the top 10 videos about it from the last year, so the bigger subject leads when two fit equally.
     "interest": True,
     "interest_every_days": 14,  # each subject is one search (100 API units)
-    "interest_subjects": ["black hole", "neutron star", "Mars", "the Moon", "Jupiter", "Saturn", "asteroid",
-                          "James Webb telescope", "Voyager", "ISRO", "SpaceX", "NASA", "the Sun", "exoplanet"],
+    "interest_subjects": ["fighter jet", "stealth fighter", "Tejas", "Rafale", "BrahMos", "hypersonic missile",
+                          "air defence system", "scramjet", "jet engine", "aircraft carrier", "submarine",
+                          "ISRO", "Chandrayaan", "black hole"],  # defence first, space as a smaller share
     "gold_max_subscribers": 100000,  # a small channel...
     "gold_ratio": 5.0,               # ...whose video has at least this many views per subscriber...
     "gold_min_views": 30000,         # ...and at least this many views
@@ -479,6 +480,8 @@ def fetch_comments(cfg: dict, writer=None, yt=None, force: bool = False) -> int:
 def _draft_replies(cfg: dict, batch: list[dict], writer=None) -> dict[str, Draft]:
     if not batch:
         return {}
+    from .llm import topic_areas, viewer_name_rule
+
     ch = cfg["channel"]
     listing = "\n\n".join(f"[{c['id']}] on the video \"{c['video_title']}\", {c['author']} wrote"
                           + (" (answering the channel's question \"what should we explain next?\")" if c.get("parent")
@@ -502,6 +505,7 @@ For each comment write one reply, as the channel:
 - Reply in the comment's language (Hindi or Hinglish gets Hinglish).
 - No links, no hashtags, at most one emoji. Don't ask for subscribes or likes.
 - Disagreement or correction: thank them, and if they're right, say so plainly.
+{viewer_name_rule(cfg, "reply")}
 skip=true (reply "") for spam, self-promotion, bots, hate, abuse, politics or war-mongering, and comments that
 are only emojis or a single word that needs no answer (a reply heart is enough there).
 
@@ -509,7 +513,7 @@ request: when the comment asks for or suggests a video topic ("make one on black
 "explain how Gaganyaan returns"), that topic as a short video question in Title Case ("How Does Gaganyaan Come
 Back to Earth?"); "" otherwise. If it matches one of these topics viewers already asked for, use exactly that wording:
 {chr(10).join('- ' + t for t in known) or '- (none yet)'}
-Only topics that fit the channel (space missions, astronomy, future science and technology); "" for anything
+Only topics that fit the channel ({topic_areas(cfg)}); "" for anything
 else. For a request, the reply thanks them and says it's on the list; never promise a date."""
     try:
         writer = writer or _writer(cfg)
@@ -870,10 +874,12 @@ def check_milestone(cfg: dict, subscribers: int | None = None, upcoming: list[st
         if len(options) == 3:
             break
     options.append("Something else (tell us below!)")
+    name = " ".join(str((cfg.get("channel") or {}).get("viewer_name") or "").split())
+    crew = f", {name}," if name else ""
     state["post"] = {
         "milestone": m, "made": now.isoformat(), "posted": False,
-        "text": f"We just hit {m:,} subscribers! 🎉 Thank you for watching, liking and sharing. You decide what's "
-                f"next: which topic should we cover?",
+        "text": f"We just hit {m:,} subscribers! 🎉 Thank you{crew} for watching, liking and sharing. You decide "
+                f"what's next: which topic should we cover?",
         "options": options,
     }
     _save("milestones.json", state)

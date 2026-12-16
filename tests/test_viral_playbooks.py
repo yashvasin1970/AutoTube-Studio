@@ -239,6 +239,48 @@ def _pipe(**channel):
     return pipe
 
 
+def test_space_only_outros_stay_in_space_videos(home):
+    pipe = _pipe(outros=[{"text": "The universe isn't done surprising us.", "pillars": ["Space & ISRO Missions"]},
+                         "Keep looking up."], outro_every=1)
+    for i in range(5):
+        assert pipe.add_outro(_script(title="Tejas Is Unstable"), random.Random(i), pillar="Fighter Jets & Aircraft") \
+            == "Keep looking up."
+    said = {pipe.add_outro(_script(), random.Random(i), pillar="Space & ISRO Missions") for i in range(8)}
+    assert "The universe isn't done surprising us." in said
+
+
+def test_the_viewer_name_goes_into_posts_polls_replies_and_milestones(home, monkeypatch):
+    cfg = {"channel": {"viewer_name": "Horizon Crew", "pillars": [{"name": "Engines & Propulsion"},
+                                                                  {"name": "Space & ISRO Missions"}]}}
+    rule = llm.viewer_name_rule(cfg, "poll")
+    assert '"Horizon Crew"' in rule and "one poll in 4" in rule
+    assert llm.viewer_name_rule({"channel": {"viewer_name": ""}}, "poll") == ""
+    assert llm.topic_areas(cfg) == "Engines & Propulsion, Space & ISRO Missions"
+    monkeypatch.setattr(growth, "_now", lambda: dt.datetime(2026, 12, 20, 12))
+    growth.check_milestone(cfg, subscribers=90, upcoming=[])
+    post = growth.check_milestone(cfg, subscribers=120, upcoming=["How a scramjet works"])
+    assert "Thank you, Horizon Crew, for watching" in post["text"]
+
+
+def test_the_old_all_space_starter_topics_leave_the_queue(home):
+    pipeline.TOPICS_FILE.write_text(
+        "short: Mine first\n"
+        "short: Every time Apollo almost failed || close calls || Space Missions & Exploration\n"
+        "short: How a rocket lands itself || guidance || Future Science & Technology\n"
+        "short: How a rocket lands itself || my own angle || Space & ISRO Missions\n", encoding="utf-8")
+    assert skycal.drop_old_starter() == 2
+    assert pipeline.TOPICS_FILE.read_text(encoding="utf-8").splitlines() == [
+        "short: Mine first", "short: How a rocket lands itself || my own angle || Space & ISRO Missions"]
+
+
+def test_the_calendar_and_starters_mix_defence_and_space():
+    pillars = {e[-1] for e in skycal.ANNUAL + skycal.ANNIVERSARIES} | {e[2] for e in skycal.STARTER}
+    assert pillars <= {skycal.ENGINES, skycal.JETS, skycal.MISSILES, skycal.NAVY, skycal.SPACE}
+    assert sum(e[2] == skycal.SPACE for e in skycal.STARTER) == 3 and len(skycal.STARTER) == 10
+    assert [e["name"] for e in skycal.upcoming(dt.date(2027, 10, 5), 10)] == ["Air Force Day"]
+    assert [e["name"] for e in skycal.upcoming(dt.date(2027, 1, 12), 10)] == ["Army Day"]
+
+
 def test_an_outro_is_spoken_after_the_last_line_and_rotates(home):
     lines = ["Keep looking up.", "That's one more secret the sky gave up.", "Now you know why. Next time, we find out how."]
     pipe = _pipe(outros=lines, outro_every=1)

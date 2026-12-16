@@ -621,21 +621,30 @@ class Pipeline:
             return ""
         return variety.pick("saying", {x: 1.0 for x in sayings}, avoid=min(len(sayings) - 1, 2), rng=rng)
 
-    def _outro_lines(self) -> list[str]:
-        return [" ".join(str(x).split()) for x in self.cfg["channel"].get("outros") or [] if str(x).strip()]
+    def _outro_lines(self, pillar: str | None = None) -> list[str]:
+        """channel.outros: plain lines, or {"text": ..., "pillars": [...]} for a line used only in those topic areas
+        (all of them when pillar is None)."""
+        out = []
+        for item in self.cfg["channel"].get("outros") or []:
+            text, only = (item.get("text"), item.get("pillars")) if isinstance(item, dict) else (item, None)
+            text = " ".join(str(text or "").split())
+            if text and (pillar is None or not only or pillar in only):
+                out.append(text)
+        return out
 
     def _outro_due(self, rng: random.Random | None = None) -> bool:
         """Whether this video ends with an outro line: about one in channel.outro_every."""
         every = int(self.cfg["channel"].get("outro_every", 3) or 0)
         return bool(self._outro_lines()) and every > 0 and (rng or random.Random()).random() < 1 / every
 
-    def add_outro(self, script: VideoScript, rng: random.Random | None = None) -> str:
+    def add_outro(self, script: VideoScript, rng: random.Random | None = None, pillar: str | None = None) -> str:
         """Speak one of the channel's outro lines (channel.outros) after the last line, never the same one as last
-        time. A "you know why" line only follows a "Why..." title. Returns the line, or "" when none fits."""
+        time. A "you know why" line only follows a "Why..." title, and a line kept to some topic areas only comes in
+        those. Returns the line, or "" when none fits."""
         if not script.scenes:
             return ""
         why = script.title.strip().lower().startswith("why")
-        lines = [x for x in self._outro_lines() if why or "know why" not in x.lower()]
+        lines = [x for x in self._outro_lines(pillar or "") if why or "know why" not in x.lower()]
         last = script.scenes[-1]
         if not lines or any(last.narration.rstrip().endswith(x) for x in self._outro_lines()):
             return ""
@@ -904,7 +913,7 @@ class Pipeline:
             except Exception as exc:  # a check that can't run must not stop a video
                 log.warning("Couldn't run the YouTube skills on the script: %s", exc)
             if outro_due:
-                outro = self.add_outro(script)
+                outro = self.add_outro(script, pillar=pillar["name"])
                 if outro:
                     log.info("Outro: %s", outro)
             log.info("Script: %r, %d scenes, %d words", script.title, len(script.scenes), script.word_count())

@@ -1,13 +1,16 @@
-"""Timely Shorts: real dated sky events and space anniversaries, and the one-time starter batch of topics.
+"""Timely Shorts: defence days, real dated sky events and anniversaries, and the one-time starter batch of topics.
 
-"Urgency or timeliness" is one of the boxes in Codie Sanchez's viral checklist (16 Dec 2026): a Short about the
-Perseids lands best in the days before they peak. A few days before each event below, its topic goes to the top
-of topics.txt (once per event, and at most one every ideas.timely_gap_days), so it's the next Short made. The
-research and fact-check steps still verify every detail, so the angles here only point the writer the right way.
+"Urgency or timeliness" is one of the boxes in Codie Sanchez's viral checklist (16 Dec 2026): a Short about Air
+Force Day lands best in the days before it. A few days before each event below, its topic goes to the top of
+topics.txt (once per event, and at most one every ideas.timely_gap_days), so it's the next Short made. The research
+and fact-check steps still verify every detail, so the angles here only point the writer the right way.
 
-The starter batch is the ten topics adapted from "100 Viral Video Ideas" (Jon Youshaei): each takes the concept of
-a video that beat its channel's average many times over and moves it into space, never its title. It is added to
-the END of topics.txt once, skipping any topic the channel already made."""
+Since 16 Dec 2026 the channel is Indian aerospace and defence tech first, with space as one smaller pillar (the
+user's choice): most events are defence days and anniversaries, and a few are the biggest space ones.
+
+The starter batch is ten topics adapted from "100 Viral Video Ideas" (Jon Youshaei): each takes the concept or title
+shape of a video that beat its channel's average many times over and moves it into the channel's subjects, never its
+title. It is added to the END of topics.txt once, skipping any topic the channel already made."""
 from __future__ import annotations
 
 import datetime as dt
@@ -15,113 +18,124 @@ import json
 
 from .utils import data_home, log
 
-MISSIONS = "Space Missions & Exploration"
-MYSTERIES = "Cosmic Mysteries & Astronomy"
-FUTURE = "Future Science & Technology"
+ENGINES = "Engines & Propulsion"
+JETS = "Fighter Jets & Aircraft"
+MISSILES = "Missiles & Strategic Systems"
+NAVY = "Navy & Launch Vehicles"
+SPACE = "Space & ISRO Missions"
 
 # (month, day, lead days, name, topic, angle, pillar): every year
 ANNUAL = [
-    (1, 3, 4, "Quadrantids", "Why the Quadrantid meteors only last a few hours",
-     "Their peak is unusually short because Earth crosses a narrow, young stream of dust from 2003 EH1, probably a "
-     "dead comet", MYSTERIES),
-    (4, 22, 4, "Lyrids", "Why people have watched the Lyrid meteors for thousands of years",
-     "Comet Thatcher's dust comes back to the same point of Earth's orbit every April, so it is one of the oldest "
-     "recorded meteor showers", MYSTERIES),
-    (5, 6, 4, "Eta Aquariids", "How Halley's Comet gives us meteors every May",
-     "Earth crosses the dust Halley's Comet left along its orbit twice a year: the Eta Aquariids in May and the "
-     "Orionids in October", MYSTERIES),
+    (1, 15, 4, "Army Day", "How the Pinaka launcher fires a full salvo of rockets in under a minute",
+     "Army Day marks 15 January 1949, when Field Marshal Cariappa became the first Indian commander-in-chief; the "
+     "Army's own Pinaka rocket system fires its 12 rockets in about 44 seconds, then drives away", MISSILES),
+    (1, 26, 4, "Republic Day", "How IAF jets fly the Republic Day flypast in perfect formation",
+     "Timing a formation of different aircraft to pass over Kartavya Path within seconds of the plan", JETS),
+    (5, 11, 4, "National Technology Day", "Why 11 May is India's National Technology Day",
+     "On 11 May 1998 India carried out the Pokhran-II tests, the Hansa-3 trainer aircraft flew and a Trishul "
+     "missile was tested, on the same day", MISSILES),
+    (7, 26, 4, "Kargil Vijay Diwas", "How the IAF hit targets on Kargil's high peaks",
+     "Mirage 2000s used laser-guided bombs in the thin air of 1999's high-altitude fighting, where ordinary bombing "
+     "missed", JETS),
     (8, 12, 5, "Perseids", "Why the Perseid meteors come back every August",
      "Earth ploughs through the dust trail of Comet Swift-Tuttle on the same dates each year, and each speck hits "
-     "the air at about 59 km/s", MYSTERIES),
+     "the air at about 59 km/s", SPACE),
     (8, 23, 3, "National Space Day", "What really happened in Chandrayaan-3's last minutes before landing",
      "India marks 23 August as National Space Day for the 2023 landing near the Moon's south pole; the lander "
-     "braked from orbital speed on its own, with no help from Earth", MISSIONS),
-    (10, 21, 4, "Orionids", "The meteors you can see in October are pieces of Halley's Comet",
-     "The Orionids are the second time each year Earth crosses Halley's Comet's dust", MYSTERIES),
-    (11, 17, 4, "Leonids", "Why the Leonid meteors once fell like rain",
-     "Comet Tempel-Tuttle's dust hits the air at about 71 km/s, and in years when Earth crosses a fresh trail, "
-     "as in 1833 and 1966, the shower becomes a storm", MYSTERIES),
+     "braked from orbital speed on its own, with no help from Earth", SPACE),
+    (10, 8, 4, "Air Force Day", "How the Indian Air Force went from four biplanes to supersonic jets",
+     "The IAF was formed on 8 October 1932, and its first flight had a handful of Westland Wapiti biplanes", JETS),
+    (12, 4, 4, "Navy Day", "How small missile boats pulled off Operation Trident in 1971",
+     "Navy Day marks 4 December 1971, when Indian missile boats towed close to Karachi fired anti-ship missiles, "
+     "the first use of such missiles in the region", NAVY),
     (12, 14, 4, "Geminids", "The meteor shower that comes from an asteroid, not a comet",
-     "The Geminids come from asteroid 3200 Phaethon, which sheds dust when it passes close to the Sun", MYSTERIES),
+     "The Geminids come from asteroid 3200 Phaethon, which sheds dust when it passes close to the Sun", SPACE),
 ]
 
-# (year, month, day, name, topic, angle, pillar): a launch, landing or first, remembered on round anniversaries
+# (year, month, day, name, topic, angle, pillar): a first flight, launch or landing, remembered on round anniversaries
 ANNIVERSARIES = [
-    (1957, 10, 4, "Sputnik 1", "How a 58 cm metal ball started the space race",
-     "Sputnik 1 only beeped, yet tracking its orbit taught scientists about the upper atmosphere", MISSIONS),
-    (1961, 4, 12, "Gagarin's flight", "How Yuri Gagarin's capsule brought him home",
-     "Vostok 1 had no way to land softly, so Gagarin ejected and came down by parachute", MISSIONS),
+    (2001, 1, 4, "Tejas's first flight", "Why India designed the Tejas to be unstable on purpose",
+     "The Tejas first flew on 4 January 2001; its relaxed stability makes it agile, and only its fly-by-wire "
+     "computers keep it steady", JETS),
+    (2001, 6, 12, "BrahMos's first test", "Why BrahMos is so hard to stop",
+     "BrahMos was first test-fired on 12 June 2001; it flies at about Mach 2.8, close to the sea, which leaves a "
+     "ship's defences seconds to react", MISSILES),
+    (2012, 4, 19, "Agni-V's first test", "How Agni-V's canister launch works",
+     "Agni-V was first tested on 19 April 2012; later tests fired it from a sealed canister on a road vehicle, so "
+     "it can be stored ready and moved",
+     MISSILES),
+    (2022, 9, 2, "INS Vikrant's commissioning", "How a 45,000-tonne carrier launches jets without a catapult",
+     "INS Vikrant was commissioned on 2 September 2022; its ski-jump throws the jet upward so it leaves the deck "
+     "climbing", NAVY),
+    (1980, 7, 18, "SLV-3's first orbit", "How India first put a satellite in orbit with its own rocket",
+     "SLV-3 placed Rohini RS-1 in orbit on 18 July 1980, after a failed first try in 1979", SPACE),
     (1969, 7, 20, "Apollo 11 landing", "The alarms that nearly stopped the first Moon landing",
-     "The 1202 and 1201 computer alarms during Apollo 11's descent, and why the landing went on", MISSIONS),
-    (1975, 4, 19, "Aryabhata launch", "How India built its first satellite", "Aryabhata, launched in 1975", MISSIONS),
+     "The 1202 and 1201 computer alarms during Apollo 11's descent, and why the landing went on", SPACE),
     (1977, 9, 5, "Voyager 1 launch", "How Voyager 1 still talks to Earth",
      "A signal from Voyager 1 takes most of a day to reach us, and it runs on a power source that fades each year",
-     MISSIONS),
-    (1990, 4, 24, "Hubble launch", "How Hubble's blurry first photos were fixed in space",
-     "Hubble's main mirror was ground to the wrong shape, and astronauts fitted corrective optics in 1993",
-     MISSIONS),
+     SPACE),
     (2014, 9, 24, "Mangalyaan at Mars", "How India reached Mars on its first try",
-     "Mangalyaan's long, fuel-saving route and the engine burn that put it in orbit around Mars", MISSIONS),
-    (2021, 12, 25, "Webb launch", "How the James Webb Telescope unfolded in space",
-     "Webb had to unfold its mirror and sunshield on its own, far from Earth, with many steps that couldn't fail",
-     MISSIONS),
+     "Mangalyaan's long, fuel-saving route and the engine burn that put it in orbit around Mars", SPACE),
 ]
 ANNIVERSARY_LEAD = 3
 
 # (date, lead days, name, topic, angle, pillar): one-off events
 DATED = [
-    (dt.date(2027, 2, 6), 7, "Annular eclipse of 6 Feb 2027", "Why some solar eclipses leave a ring of fire",
-     "When the Moon is far from Earth it looks too small to cover the Sun, as on 6 February 2027", MYSTERIES),
     (dt.date(2027, 8, 2), 10, "Total eclipse of 2 Aug 2027", "Why the 2 August 2027 eclipse lasts so long",
      "Over six minutes of totality near Luxor: the Moon is near its closest to Earth while Earth is near its "
-     "farthest from the Sun", MYSTERIES),
-    (dt.date(2028, 1, 26), 7, "Annular eclipse of 26 Jan 2028", "How a ring of fire eclipse happens",
-     "The annular eclipse of 26 January 2028 and why the Moon can't cover the whole Sun", MYSTERIES),
+     "farthest from the Sun", SPACE),
     (dt.date(2028, 7, 22), 10, "Total eclipse of 22 Jul 2028", "How the Moon covers the Sun exactly",
      "The total eclipse of 22 July 2028 over Australia: the Sun is about 400 times wider than the Moon and about "
-     "400 times farther away", MYSTERIES),
-    (dt.date(2028, 12, 31), 7, "Total lunar eclipse of 31 Dec 2028", "Why the Moon turns red in a lunar eclipse",
-     "During the total lunar eclipse of 31 December 2028, only sunlight bent through Earth's air, every sunrise "
-     "and sunset at once, reaches the Moon", MYSTERIES),
+     "400 times farther away", SPACE),
     (dt.date(2029, 4, 13), 14, "Apophis flyby", "The asteroid that will pass closer than our satellites",
      "On 13 April 2029, Apophis passes about 32,000 km from Earth, inside the ring of geostationary satellites, "
-     "and is safe", MYSTERIES),
+     "and is safe", SPACE),
 ]
 
-# 16 Dec 2026, from "100 Viral Video Ideas" (Jon Youshaei): (topic, angle, pillar, the outlier it adapts)
+# 16 Dec 2026, from "100 Viral Video Ideas" (Jon Youshaei): (topic, angle, pillar, the outlier or title shape it
+# adapts). Seven defence topics and three space ones.
 STARTER = [
-    ("What happened when the USA nuked space",
-     "The 1962 Starfish Prime test made artificial auroras and knocked out satellites and streetlights in Hawaii",
-     MISSIONS, "What Happened When The USA Nuked Space"),
-    ("We were wrong about where gold comes from",
-     "Colliding neutron stars make gold, but scientists still debate whether they made all of it", MYSTERIES,
-     "We Were Wrong About Gold's Origin"),
-    ("A map of the solar system in travel time, not distance",
-     "How long it takes light, a radio message and a spacecraft to reach each planet", MYSTERIES,
-     "I made maps that show time instead of space"),
-    ("Every time Apollo almost failed",
-     "The real close calls of the Apollo missions and how each was solved", MISSIONS,
-     "Every Time I Almost Died on Mount Everest"),
-    ("How the launch boom changed Earth's orbit",
-     "Thousands of new satellites in a few years: crowding, collision risk and what astronomers see", FUTURE,
-     "How 2024 Changed Mt Everest Climbing FOREVER"),
-    ("The secret economics of a rocket launch",
-     "Where the money in a launch really goes, and why reusable boosters changed the price", FUTURE,
+    ("Every time the Tejas programme almost died",
+     "Sanctions after 1998, an engine that never made enough thrust, and the delays it survived to reach squadrons",
+     JETS, "Every Time I Almost Died on Mount Everest"),
+    ("What happened when India tested Agni-V with several warheads",
+     "Mission Divyastra on 11 March 2024: one missile carrying warheads that can each be aimed separately (MIRV)",
+     MISSILES, "What Happened When The USA Nuked Space"),
+    ("The secret economics of keeping a fighter jet flying",
+     "Over a fighter's life, fuel, spare parts and engine overhauls can cost more than buying it", JETS,
      "The secret economics of Google Street View"),
-    ("How many solar panels would a Mars base need",
-     "Mars gets less than half of Earth's sunlight, and dust storms can block it for weeks", FUTURE,
-     "How Many Solar Panels Are Needed to Power the Entire World"),
-    ("What the Moon rocks prove about the landings",
-     "Apollo's 382 kg of samples have features no lab on Earth could have faked in 1969", MISSIONS,
-     "Moon Astronaut Reacts to Moon Landing Deniers"),
-    ("The small part that brought Apollo 13 home",
-     "Engineers taped together a square CO2 filter to fit a round socket, with only what the crew had on board",
-     MISSIONS, "How This Pen Changed The World"),
+    ("What lies beneath INS Vikrant's flight deck",
+     "The hangar, the lifts that carry jets up and the ski-jump: how a carrier is built under its deck", NAVY,
+     "Title shape: What Lies Beneath"),
+    ("The small rocket under every fighter pilot's seat",
+     "An ejection seat fires a charge and then a rocket to throw the pilot clear of the tail in under a second",
+     JETS, "How This Pen Changed The World"),
+    ("How much air a jet engine swallows every second",
+     "A fighter's engine pulls in tens of kilograms of air a second at full power, and why it needs that much",
+     ENGINES, "How Many Solar Panels Are Needed to Power the Entire World"),
+    ("How cheap drones changed air defence",
+     "Swarms of low-cost drones forced radars and guns to change, because a missile can cost far more than its "
+     "target", MISSILES, "How 2024 Changed Mt Everest Climbing FOREVER"),
     ("How a rocket lands itself",
-     "The guidance, engine throttling and timing a booster needs to land upright", FUTURE,
+     "The guidance, engine throttling and timing a booster needs to land upright", SPACE,
      "I Landed A Rocket Like SpaceX"),
+    ("We were wrong about where gold comes from",
+     "Colliding neutron stars make gold, but scientists still debate whether they made all of it", SPACE,
+     "We Were Wrong About Gold's Origin"),
+    ("What the Moon rocks prove about the landings",
+     "Apollo's 382 kg of samples have features no lab on Earth could have faked in 1969", SPACE,
+     "Moon Astronaut Reacts to Moon Landing Deniers"),
 ]
-STARTER_BATCH = "2026-12-16"
+# The first batch (16 Dec 2026, all space, from before the defence niche): its lines still waiting in topics.txt are
+# taken out when the batch above is added, since their topic areas are gone.
+OLD_STARTER_TOPICS = [
+    "What happened when the USA nuked space", "We were wrong about where gold comes from",
+    "A map of the solar system in travel time, not distance", "Every time Apollo almost failed",
+    "How the launch boom changed Earth's orbit", "The secret economics of a rocket launch",
+    "How many solar panels would a Mars base need", "What the Moon rocks prove about the landings",
+    "The small part that brought Apollo 13 home", "How a rocket lands itself",
+]
+STARTER_BATCH = "2026-12-16-defence"
 
 
 def _path():
@@ -212,12 +226,36 @@ def queue_starter(cfg: dict, made: list[str] | None = None) -> int:
     if made is None:
         made = [str(r.get("topic") or "") for r in history.recent(500)]
     made_keys = {" ".join(m.lower().split()) for m in made if m}
+    removed = drop_old_starter()
     added = 0
     for topic, angle, pillar, _source in STARTER:
         if " ".join(topic.lower().split()) not in made_keys and requeue(queue_line("short", topic, angle, pillar)):
             added += 1
     data["starter"] = STARTER_BATCH
     _save(data)
+    if removed:
+        log.info("Took %d topics of the earlier, all-space starter batch out of topics.txt.", removed)
     if added:
         log.info("Added %d starter topics (adapted from proven viral videos) to the end of topics.txt.", added)
     return added
+
+
+def drop_old_starter() -> int:
+    """Take the first (all-space) starter batch's lines out of topics.txt where they still wait. Returns how many."""
+    from . import pipeline
+
+    old = {" ".join(t.lower().split()) for t in OLD_STARTER_TOPICS}
+    try:
+        lines = pipeline.TOPICS_FILE.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        return 0
+    kept = []
+    for line in lines:
+        parsed = pipeline.parse_queue_line(line)
+        if parsed and " ".join(parsed[1].lower().split()) in old and (parsed[3] or "") not in (
+                ENGINES, JETS, MISSILES, NAVY, SPACE):
+            continue
+        kept.append(line)
+    if len(kept) != len(lines):
+        pipeline.TOPICS_FILE.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+    return len(lines) - len(kept)
