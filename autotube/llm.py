@@ -207,11 +207,12 @@ video linked from it and click through."""
 # Picked for about half of the long videos: a ranked countdown reuses the rank badges that already work in Shorts,
 # and "Top 7 ... Ranked" titles get searched for months.
 LONG_COUNTDOWN = """
-Make this long video a ranked countdown with one clear measure: e.g. "Top 7 Indian Missiles Ranked by Speed", "The
-5 Fastest Jets the IAF Has Ever Flown, Ranked", "6 Deadliest Warships of the Indian Navy". 5-7 items counted down
-to #1, mostly Indian hardware (a world record holder can be the #1 for scale), each item with its real number."""
+Make this long video a ranked countdown with one clear measure, inside the channel's pillars: e.g. "7 Fastest
+Spacecraft Ever Launched, Ranked", "The 6 Biggest Black Holes We've Measured", "5 ISRO Missions That Changed Space
+Exploration, Ranked". 5-7 items counted down to #1 (ISRO's can sit among the world's best, never forced in), each item
+with its real number."""
 
-# Picked for about a quarter of the defence and space Shorts: comparisons make people argue in the comments, and
+# Picked for about a quarter of the Shorts: comparisons make people argue in the comments, and
 # comments push reach.
 SHORT_VERSUS = """
 Make this Short a comparison of two specific missions, objects or technologies with one clear question, e.g.
