@@ -184,8 +184,8 @@ about {hit['views'] / max(typical, 1):.0f} times a typical Short on the channel 
 
 Viewers who liked it are being shown more of the channel right now. Suggest ONE follow-up Short for them: the
 same subject or the same kind of question, one step further, so it feels like a part 2 without needing part 1.
-Examples: "Why India Lands Fighter Jets on Public Highways" -> "Which Fighter Jets Can Land on a Highway?";
-"Why Is Tejas Built to Be Unstable?" -> "What Happens If Tejas's Flight Computer Fails?".
+Examples: "Why Did Chandrayaan-3 Land Near the South Pole?" -> "What Is Hiding in the Moon's Dark Craters?";
+"How Is Voyager 1 Still Talking to Us?" -> "What Happens When Voyager 1 Finally Goes Silent?".
 
 Already covered on the channel (don't repeat these):
 {covered}

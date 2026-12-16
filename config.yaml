@@ -183,6 +183,8 @@ formats:
     height: 1920
     target_seconds: 45           # 22 Nov 2026: the channel's two best Shorts (1,299 and 1,217 views) are 44 s; shorter
                                  # Shorts are watched to the end and replayed more, which is what YouTube pushes
+    length_test: [25, 40]        # 16 Dec 2026: Shorts take turns at about 25 s and 40 s (overrides the lengths above);
+                                 # the weekly report compares "under_30s" with "30_44s". Keep the winner, then [] = off
     style: animated              # footage = narration over real footage | animated = a drawn "what if" story
                                  # (each pillar's short_style overrides this)
                                  # (shadow figure, illustrated scenes; free, made on this PC). Shorts switched to
