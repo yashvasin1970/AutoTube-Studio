@@ -311,9 +311,10 @@ autopilot:
   # back, add: - { time: "12:00", format: long, days: [mon, wed, fri] }
   # Was: Shorts at 09:00, 14:00 and 18:00, and a long video at 12:00 on Mon, Wed and Fri.
   # 2 Shorts and 1 long video a day since 9 Dec 2026 (user request).
+  # Long videos cut to Mon, Wed and Fri on 16 Dec 2026 (user request): fewer, better long videos.
   schedule:
     - { time: "09:00", format: short }
-    - { time: "12:00", format: long }
+    - { time: "12:00", format: long, days: [mon, wed, fri] }
     - { time: "18:00", format: short }
   # Don't make a new Short while this many are already waiting to go public (scheduled on YouTube), so each one
   # goes out within a day or two of being made instead of joining a week-long backlog. 0 = no limit.
