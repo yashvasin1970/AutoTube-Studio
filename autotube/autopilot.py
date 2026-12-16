@@ -445,6 +445,12 @@ def run_forever(stop: threading.Event | None = None, execute: Callable[[dict], b
     if handover:
         _handover_path().unlink(missing_ok=True)
         log.info("Autopilot: running the new version of AutoTube")
+    try:  # one-time edits to config.yaml that updates can't make (they never overwrite it): see migrations.py
+        from . import migrations
+
+        migrations.run()
+    except Exception as exc:  # noqa: BLE001 - never stop the autopilot over this
+        log.warning("Couldn't check for config updates: %s", exc)
     watcher = updates.Watcher() if restart_on_update else None
     last_check = [0.0]
 
