@@ -438,7 +438,11 @@ def videos():
     # Failed tries aren't videos, so the library leaves them out: their topics go back to the list
     # ("Coming up") and the next try continues where they stopped.
     rows = [r for r in history.recent(120) if r.get("status") != "failed"][:60]
+    from . import insights
+
+    profile = insights.load()
     for row in rows:
+        row["viral"] = insights.viral_ranking(row, profile or {})
         row["uploading"] = row["id"] in runner.uploading
         row["has_post"] = bool(row.get("folder")) and (Path(row["folder"]) / "post.txt").exists()
     return jsonify(rows)

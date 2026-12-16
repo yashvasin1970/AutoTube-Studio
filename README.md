@@ -253,10 +253,32 @@ The Studio's **Post** button shows these steps for each Short, next to its chann
 A channel check rated the channel 69/100 "looks mass produced": every thumbnail in one layout, every title opening with Why/How (22 of 30), every script in the same order with the same subscribe line, and every opening stating a fact and then repeating the title question. Now each video is varied, and the app remembers the last 20 choices of each kind in `variety.json` in the data home so it doesn't repeat itself:
 
 - **Thumbnails**: five layouts (highlight box, colour band, name tag, outlined text, dark panel) and five accent colours, neither repeated within the last two covers, and a photo that wasn't on a recent cover when another good one exists. The B/C test covers use other layouts. `thumbnail.vary: false` brings back the single highlight-box look in `thumbnail.accent_color`.
-- **Short titles** rotate between four forms, never the same one twice in a row: a Why/How question (40%), a plain statement of the surprising fact (25%), a number (20%) and a story moment (15%). An "X vs Y" title stays a comparison. When a Short is slow after a day and the app retitles it, it now picks a different kind of title (a statement for a question, and the other way round) and never a "What If" one.
-- **Openings** rotate between six styles (the object itself, a scene, a myth, a number, a person, a question) and **story shapes** between five (the mid-video turn, problem then fix, myth then reality, second by second, follow one object), neither repeated within the last two Shorts. The question is made clear in the first 10 seconds in new words, never the title read out again. Animated Shorts keep their own "what if" structure and only get the title form.
+- **Short titles** rotate between seven forms, never the same one twice in a row: a Why/How question (30%), a plain statement of the surprising fact (20%), a number (15%), a story moment (10%), "What happened when…" (10%), "What lies beneath…" (8%) and "We were wrong about…" (7%) (changed 16 Dec 2026, see below). An "X vs Y" title stays a comparison. When a Short is slow after a day and the app retitles it, it now picks a different kind of title (a statement for a question, and the other way round) and never a "What If" one.
+- **Openings** rotate between ten styles (the object itself, a scene, a myth, a number, a person, a question, and since 16 Dec 2026 a guess, an if-then, a still-unknown and a quick promise) and **story shapes** between five (the mid-video turn, problem then fix, myth then reality, second by second, follow one object), neither repeated within the last two Shorts. The question is made clear in the first 10 seconds in new words, never the title read out again. Animated Shorts keep their own "what if" structure and only get the title form.
 - **Long videos** no longer ask viewers to subscribe; they end on the payoff and one question for the comments.
 - Only you can fix the rest of the report: your own voice instead of the AI one, a person on screen or a named creator, and the channel description.
+
+## Viral playbooks (16 Dec 2026)
+
+Built from Jon Youshaei's "10 Intro Templates", "100 Viral Video Ideas" and "Top 100 Thumbnails" and Codie Sanchez's toolkit:
+
+- **Openings**: four new styles: a guess ("Guess how hot..."), an if-then ("If you fell into Jupiter, you would..."), a still-unknown ("Nobody knows why...") and a quick promise ("In 40 seconds you'll know..."). Long videos get an opening template too, rotated like the Shorts'.
+- **The app learns what works on your channel**: each Short records its opening, story shape, title form and cover kind (in `script.json` and `openings.json`). Once 3 Shorts of a kind have results, kinds that keep viewers (openings), get watched to the end (shapes) or get views (titles, covers) are picked more often, up to 2.5 times, and weak ones less, down to 0.4 times. Nothing is ever dropped.
+- **Titles**: three new forms (above), and long videos may use "Every..." titles. Click words (secret, mistake, wrong, hidden, lost, never, first) are allowed when literally true, and famous names (SpaceX, Einstein, Kalpana Chawla, Webb) when they are really part of the story.
+- **Ideas**:
+  - The gold mines (small channels with a video far above their usual) now also search proven formats from other niches ("what happened when", "we were wrong about", "what lies beneath"; `growth.gold_format_searches`). The AI copies the format, not the topic.
+  - **Viewer interest**: every 14 days the top-10 median views of 14 space subjects are measured (`growth.interest_subjects`) and given to the writer, so topic picks lean to what viewers already watch.
+  - **Sky calendar**: meteor showers, eclipses, the Apophis flyby, National Space Day and round anniversaries (Sputnik, Gagarin, Apollo 11, Aryabhata, Voyager, Hubble, Mangalyaan, Webb) put a timely Short at the top of `topics.txt` a few days before the date, at most one every 3 days (`ideas.timely`, `ideas.timely_gap_days`).
+  - **10 starter topics** adapted from the viral ideas were added once to the end of `topics.txt` (`ideas.starter_topics`), leaving out ones already made.
+- **Thumbnails**:
+  - The cover is planned when the topic is picked, and the script is written to match it.
+  - Four kinds, picked by results: plain, **scale** (a big number), **mystery** (a dark spotlight on the subject) and **arrow** (a label and a red arrow pointing at the subject). Comparisons keep their split versus cover.
+  - The accent colour is chosen opposite the photo's colour (orange on a blue planet).
+  - The **18% rule**: cover text is at most 4 words, and it must still be readable at 18% size (like on a phone's home feed); if not, it's cut to 3 and then 2 words.
+  - Long videos still get 3 covers for YouTube's Test & compare.
+- **Viral checklist**: after the best script is picked, the AI ticks 9 boxes (curiosity, clear promise, emotion, against what people think, specific, timely, short, enhancer word, famous name). Under 4, the title, cover and opening are rewritten once, and the Script step shows "viral checklist: N of 9 (was M)". `quality.viral_check: false` turns it off; `quality.viral_min` sets the bar.
+- **Channel sayings**: every 3rd video's description ends with one of the channel's sayings ("Look up. Then look closer."), rotated (`channel.sayings`, `channel.sayings_every`; 0 turns it off).
+- **Viral ranking**: each uploaded video in the Library shows how many times its format's usual views it got (e.g. "4.2× usual", highlighted from 3×). It appears after the weekly channel profile refresh.
 
 ## 3D animated Shorts with Blender (optional)
 

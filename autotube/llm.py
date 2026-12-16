@@ -7,6 +7,7 @@ Two interchangeable backends, chosen with `llm.provider` in config.yaml:
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import re
 import time
@@ -54,6 +55,9 @@ class VideoScript(BaseModel):
     music_mood: str = ""  # "tense", "epic" or "curious": the background music is picked to match
     versus_winner: str = ""  # "X vs Y" videos: "first" or "second" (the one the answer favours), else "none"
     turn_scene: int = -1  # the scene where the story turns (the answer or solution starts); the voice pauses before it
+    # How this video was packaged (title form, opening, story shape, thumbnail kind), set by the app, not the AI: the
+    # channel's own results then show which packaging keeps viewers (insights.packaging_weights).
+    packaging: dict = {}
 
     def word_count(self) -> int:
         return sum(len(s.narration.split()) for s in self.scenes)
@@ -62,6 +66,7 @@ class VideoScript(BaseModel):
 class TopicIdea(BaseModel):
     topic: str
     angle: str
+    thumbnail: str = ""  # the cover pictured before the topic was settled ("Top 100 Thumbnails": storyboard first)
 
 
 def _obj(props: dict) -> dict:
@@ -116,7 +121,7 @@ ANIM_SCRIPT_SCHEMA = _obj({**{k: v for k, v in SCRIPT_SCHEMA["properties"].items
                                "rank_label": _STR,
                            })}})
 
-TOPIC_SCHEMA = _obj({"topic": _STR, "angle": _STR})
+TOPIC_SCHEMA = _obj({"topic": _STR, "angle": _STR, "thumbnail": _STR})
 
 WRITER_SYSTEM = (
     "You write scripts for a faceless YouTube channel: a narrator's voice over stock footage, "
@@ -156,17 +161,26 @@ OUTLIER_RULES = """How every Short should hold attention:
 # its own title form, opening and story shape, never the same as the last one or two (picked in write_script;
 # see variety.py). The named system and the one mechanism stay in every Short: only the packaging changes.
 TITLE_FORMS = {  # name: (weight, rule)
-    "why_how": (0.4, """a Why or How question about the named subject, answered by the mechanism, e.g. "Why
+    "why_how": (0.3, """a Why or How question about the named subject, answered by the mechanism, e.g. "Why
   Chandrayaan-3 Landed Near the Moon's South Pole", "How the James Webb Telescope Stays Colder Than Pluto". The
   question mark is optional. No added promise or second sentence ("The Reason Is Genius")."""),
-    "statement": (0.25, """a plain statement of what the named subject does that sounds impossible, NOT a question
+    "statement": (0.2, """a plain statement of what the named subject does that sounds impossible, NOT a question
   and not starting with Why or How, e.g. "Voyager 1 Runs on Less Power Than a Fridge", "A Neutron Star Spins 700
   Times a Second"."""),
-    "number": (0.2, """built on the one striking real number from the research notes, with the subject named,
+    "number": (0.15, """built on the one striking real number from the research notes, with the subject named,
   NOT starting with Why or How, e.g. "A Message to Voyager 1 Takes 23 Hours", "The 1.5 Million km Trip That Keeps
   Webb in the Dark"."""),
-    "story": (0.15, """a real, documented moment or story from the research notes, NOT a question, e.g. "The Day
+    "story": (0.1, """a real, documented moment or story from the research notes, NOT a question, e.g. "The Day
   Chandrayaan-3 Touched the Moon", "The Night ISRO Lost Contact With Vikram"."""),
+    # 16 Dec 2026, from "100 Viral Video Ideas" (Jon Youshaei): title shapes that beat their channels' averages.
+    "what_happened": (0.1, """starts "What Happens When", "What Happened When" or "What Happens Inside", about
+  one real event or place, e.g. "What Happened When the USA Nuked Space", "What Happens Inside ISRO Mission Control
+  Before a Landing". Only about something that really happened or really happens."""),
+    "wrong_about": (0.07, """says science changed its mind, "We Were Wrong About ..." or "Scientists Were Wrong
+  About ...", e.g. "We Were Wrong About Where Gold Comes From". ONLY when the research notes show a real change in
+  what scientists think; otherwise use a plain statement of what the subject does that sounds impossible."""),
+    "beneath": (0.08, """reveals what's hidden under, inside or behind the subject: "What Lies Beneath Europa's
+  Ice", "What's Inside a Neutron Star", "The Hidden Side of the Moon We Never See". The video must show it."""),
 }
 OPENINGS = {  # how the first line works
     "object": """Point at the thing itself with one concrete claim, as if it's on screen: "This telescope is colder
@@ -180,6 +194,16 @@ OPENINGS = {  # how the first line works
     "person": """Start with a real, named person in the story (a pilot, scientist, engineer, commander) and what they
   faced, only if the research notes name one; if they don't, open on a real moment instead.""",
     "question": """Ask one sharp question that names the subject, in different words from the title.""",
+    # 16 Dec 2026, from "10 Intro Templates" (Jon Youshaei): hook types the channel hadn't used yet.
+    "guess": """Challenge the viewer to guess: "Guess which planet would float in a bathtub." Then show the
+  answer by the end, never right away. Only for a guess with one clear, true answer.""",
+    "if_then": """One "if X, then Y" insight that flips how the viewer sees the subject: "If the Sun vanished
+  right now, you'd still see it for eight minutes." True, with the reason given in the video.""",
+    "unknown": """Start from what scientists still can't explain, or what they got wrong until recently:
+  "Scientists still can't say where Earth's gold came from." Only an open question or a real change of view the
+  research notes support.""",
+    "quick_promise": """Promise a quick, concrete understanding: "In 40 seconds you'll know how Webb sees the
+  past." Use the Short's real length, and the video must fully deliver it.""",
 }
 SHAPES = {  # how the story is built around the one mechanism
     "turn": """Around the middle (40-60% of the way in) comes ONE "wait, HOW?" turn: a short line that flips what the
@@ -759,7 +783,13 @@ class ScriptWriter:
             gold = gold_block()
         except Exception:
             gold = ""
-        block = "\n\n".join(b for b in (block, lessons, asked, gold) if b)
+        try:  # how much viewers want each subject ("market cap")
+            from .growth import interest_block
+
+            interest = interest_block()
+        except Exception:
+            interest = ""
+        block = "\n\n".join(b for b in (block, lessons, asked, gold, interest) if b)
         return f"\n{block}\n" if block else ""
 
     def judge_frames(self, title: str, topic: str, fmt: str,
@@ -825,6 +855,20 @@ Factual and brand-safe: no misinformation, no inflammatory or partisan takes on 
                                            system=WRITER_SYSTEM, max_tokens=12000, effort="low")
         return result.ideas[:count]
 
+    def revise_packaging(self, script: VideoScript, fix: str, pillar: dict, animated: bool = False) -> VideoScript:
+        """The script with its title, hook, cover text and first lines reworked as the viral checklist's editor
+        suggests (scriptcheck.viral_check); facts, scenes and length stay."""
+        schema = ANIM_SCRIPT_SCHEMA if animated else SCRIPT_SCHEMA
+        current = script.model_dump(exclude={"packaging"})
+        messages = [{"role": "user", "content": _revise_note(fix) + "\n\nTHE SCRIPT:\n"
+                     + json.dumps(current, ensure_ascii=False)}]
+        revised, _ = self.backend.json_call(messages, schema, VideoScript, system=WRITER_SYSTEM, max_tokens=32000)
+        revised = clean_script(revised, pillar)
+        revised.packaging = dict(script.packaging)
+        if len(revised.scenes) != len(script.scenes):  # the rewrite went further than asked: keep the original
+            raise ValueError("the revision changed the scenes")
+        return revised
+
     def pick_topic(self, pillar: dict, fmt: str, recent_topics: list[str]) -> TopicIdea:
         ch = self.cfg["channel"]
         brief = format_brief(fmt, self.cfg)
@@ -854,7 +898,11 @@ Topics the channel already covered (do not repeat them or overlap closely):
 Pick ONE fresh, specific topic for this pillar that would make the audience stop scrolling and suits the format.
 Prefer topics whose key facts are well established and verifiable, and that ordinary stock footage can illustrate.{shape}
 "topic" is the video's question or problem in a few words (e.g. "Why Tejas is built to be unstable").
-"angle" is one sentence with the surprising answer or takeaway.{SHORT_TOPIC if fmt == "short" else ""}"""
+"angle" is one sentence with the surprising answer or takeaway.{SHORT_TOPIC if fmt == "short" else ""}
+Picture the thumbnail BEFORE you settle on the topic (MrBeast sketches it before an idea goes on the calendar: if
+the thumbnail is weak, the idea is weak). "thumbnail" is one line: the one striking thing on the cover (a real
+object, place or image stock footage can show) and a 1-4 word label, e.g. "Saturn's rings edge-on, label: RINGS
+VANISHING". If no strong thumbnail comes to mind for a topic, pick a different topic."""
         idea, _ = self.backend.json_call([{"role": "user", "content": prompt}], TOPIC_SCHEMA, TopicIdea,
                                          system=WRITER_SYSTEM, max_tokens=8000, effort="low")
         return idea
@@ -877,7 +925,7 @@ No intro or outro."""
         return self.backend.research(prompt)
 
     def write_script(self, topic: str, angle: str, pillar: dict, fmt: str, notes: str,
-                     style: str = "footage") -> VideoScript:
+                     style: str = "footage", cover: str = "") -> VideoScript:
         """style "animated": a "what if" story drawn in code (anim_spec.ANIM_RULES); else narration over footage."""
         ch = self.cfg["channel"]
         animated = style == "animated"
@@ -888,8 +936,10 @@ No intro or outro."""
             # This Short's own packaging (see TITLE_FORMS): never the same title form as the last Short, nor the
             # same opening or story shape as the last two. Drawn Shorts keep their what-if opening and shape.
             form = variety.pick("title_form", {k: w for k, (w, _) in TITLE_FORMS.items()}, avoid=1)
-            opening = "" if animated else variety.pick("opening", {k: 1.0 for k in OPENINGS}, avoid=2)
-            shape = "" if animated else variety.pick("shape", {k: 1.0 for k in SHAPES}, avoid=2)
+            # Openings and story shapes this channel's own Shorts measured as better come up more often.
+            from .insights import packaging_weights
+            opening = "" if animated else variety.pick("opening", packaging_weights("opening", OPENINGS), avoid=2)
+            shape = "" if animated else variety.pick("shape", packaging_weights("shape", SHAPES), avoid=2)
             log.info("This Short: %s title, %s opening, %s story", form, opening or "what-if", shape or "what-if")
             try:
                 from . import history
@@ -951,11 +1001,15 @@ No intro or outro."""
             if measured:
                 structure += "\n\n" + measured
         else:
+            form = ""
+            opening = long_opening = variety.pick("long_opening", {k: 1.0 for k in OPENINGS}, avoid=2)
+            shape = ""
             scenes_hint = max(30, brief["words"] // 24)
             structure = f"""Format: long-form video of about {brief['seconds'] // 60} minutes = about {brief['words']} spoken words in total.
 This length matters: write the complete script, not a summary - at least {int(brief['words'] * 0.9)} words of
 narration in total. Aim for roughly {scenes_hint} scenes.
 - Open with a 2-4 sentence hook that sets up the video's one big question or problem, then promise the payoff.
+  The first sentence follows this video's opening style: {OPENINGS[long_opening]}
 - Then 4 to 7 sections. The first scene of each section has a 2-5 word "chapter" title; all other scenes
   use an empty string. The very first scene's chapter is "Intro".
 - Each scene's narration is 1-3 sentences (roughly 15-35 words).
@@ -969,7 +1023,9 @@ Long videos are found through YouTube search, not the Shorts feed, and keep gett
 this video the metadata rules below change like this:
 - title: built on the exact phrase people type into YouTube search, with the subject's name in the first few
   words: "How Does BrahMos Work?", "Why Is Tejas Built to Be Unstable?", "How India's Agni-5 Hits a Target 5,000
-  km Away". A clear how/why question beats a clever one; still under 70 characters and still honest.
+  km Away". A clear how/why question beats a clever one; still under 70 characters and still honest. A video
+  that covers a complete set may be titled "Every ...": "Every Moon Landing Attempt Since 1959", "Every Time
+  Apollo Almost Failed" (it must really cover every one).
 - description: 4-6 sentences. The first sentence contains the main search phrase word for word (e.g. "How does
   BrahMos work?") and says what the video answers. Then work in 3-5 related things people also search for,
   naturally (other names, the numbers, comparisons such as "BrahMos vs Tomahawk"). Still no hashtags or links.
@@ -1041,6 +1097,10 @@ Metadata rules:
   off. Prefer titles with one unexpected concrete detail that makes the subject far more interesting (MrBeast's
   example: "I spent 50 hours in ketchup" beats "I spent 50 hours in my front yard" for the same effort).
   Idea, title and thumbnail decide most of a video's views, so take the most care here.
+- Words that pull clicks (secret, mistake, wrong, hidden, lost, never, first) only when literally true: "NASA's
+  $125 Million Unit Mistake" (the Mars Climate Orbiter really was lost to a units mix-up), never as hype. A famous
+  name people search for (SpaceX, Elon Musk, Einstein, Neil Armstrong, Kalpana Chawla, APJ Abdul Kalam, Hubble,
+  Webb) goes in the title when that person or thing is really part of the story, never added for clicks.
 - title: under 70 characters. Either the question itself ("Why Is India's Tejas Built to Be Unstable?") or a
   dramatic problem ("The Mars Rover That May Have to Rip Off Its Own Wheels"). (A Short follows the Short title
   rule above: always a Why/How question about one named system.) Never use "Explained",
@@ -1060,9 +1120,13 @@ Metadata rules:
 - description: 2-3 sentences summarising the video for search; no hashtags or links.
 - tags: 10-15 search tags, mixing broad and specific.
 - hashtags: 3 hashtags without the "#" sign.
-- thumbnail_text_options: 3 different cover texts (each 2-4 words, following the thumbnail_text rule below),
-  each from a different angle; the first one is exactly thumbnail_text.
-- thumbnail_text: 2-4 punchy words for the thumbnail that NAME the subject, so the cover alone says what the video
+- thumbnail_text_options: 3 different cover texts (each 2-4 words, following the thumbnail_text rule below), in
+  this order: 1) exactly thumbnail_text; 2) SCALE: built on the most striking real number from the narration,
+  with its unit ("1.5 MILLION KM", "-220°C COLD", "$10 BILLION EYE"), or another angle if the video has no striking
+  number; 3) MYSTERY: what's hidden, unknown or sounds impossible, still literally true ("THIS SHOULDN'T EXIST",
+  "NOT A STAR", "WHERE DID IT GO?").
+- thumbnail_text: 2-4 punchy words (never more: a cover must still read at phone size) for the thumbnail that NAME
+  the subject, so the cover alone says what the video
   is about, e.g. "BRAHMOS: HARD TO STOP", "PRALAY DODGES RADAR", "CROWS NEVER FORGET". Literally true, like the
   hook. The last word or two are highlighted, so put the strongest word last.
 - music_mood: the background music that fits the story: "tense" (danger, stealth, a close call, hard to stop),
@@ -1078,6 +1142,8 @@ Metadata rules:
   giving it away, and end with a question that invites comments. Plain text, at most one emoji, no hashtags,
   links or "link below" (the link and hashtags are added automatically). Literally true, like the title."""
 
+        if cover:
+            prompt += f"\n- The cover planned for this video when its topic was picked: {cover}. Build thumbnail_text on it."
         messages = [{"role": "user", "content": prompt}]
         script, raw = self.backend.json_call(messages, schema, VideoScript, system=WRITER_SYSTEM,
                                              max_tokens=32000)
@@ -1102,7 +1168,18 @@ Metadata rules:
         script = clean_script(script, pillar)
         if fmt == "short":
             script.title = vary_title(script.title, script.title_options, form, recent_titles)
+        script.packaging = {k: v for k, v in (("title_form", form), ("opening", opening), ("shape", shape)) if v}
         return script
+
+
+def _revise_note(fix: str) -> str:
+    return f"""Improve this script's packaging so it ticks more boxes of a viral checklist. The editor says:
+{fix}
+
+Change only what that needs: the title (keep its form: a question stays a question, a statement a statement),
+title_options, hook_text, thumbnail_text and its options, and the first two or three scenes' narration. Keep every
+fact, number and name exactly as true as it is now: add nothing the research didn't support, no hype. Keep the
+same scenes, visuals and length. Return the complete script in the same JSON format."""
 
 
 def _versus(title: str) -> bool:
@@ -1127,9 +1204,18 @@ def _fits_form(title: str, form: str) -> bool:
         return False  # a hypothetical names no real system (channel review, 7 Dec 2026)
     if form == "why_how":
         return _asks_why_how(title)
-    if title.strip().lower().startswith(("why ", "how ")):
+    t = title.strip().lower()
+    if t.startswith(("why ", "how ")):
         return False
-    return bool(re.search(r"\d", title)) if form == "number" else True
+    if form == "number":
+        return bool(re.search(r"\d", title))
+    if form == "what_happened":
+        return t.startswith(("what happens", "what happened", "what really happens", "what really happened"))
+    if form == "wrong_about":
+        return "wrong about" in t
+    if form == "beneath":
+        return bool(re.search(r"\b(beneath|inside|under|hidden|behind)\b", t))
+    return True
 
 
 def vary_title(title: str, options: list[str] | None, form: str, recent_titles: list[str] | None = None) -> str:

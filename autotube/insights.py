@@ -305,6 +305,10 @@ Keep recommendations factual and brand-safe: respectful, no inflammatory or part
         "channel": name,
         "video_count": len(videos),
         "median_views": median,
+        # each video's views, and the usual for Shorts and long videos: the Library's "viral ranking" (how many times
+        # its usual a video got; Codie Sanchez's Content Mission Control tracks the same)
+        "views_by_id": {v["id"]: v["views"] for v in videos},
+        "usual_views": usual_views(videos),
         "profile": profile.model_dump(),
         "top_videos": [{"title": clean_title(v["title"]) or v["title"], "views": v["views"], "seconds": v["seconds"]}
                        for v in ranked[:8]],
@@ -322,6 +326,29 @@ Keep recommendations factual and brand-safe: respectful, no inflammatory or part
     PROFILE_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     log.info("Channel profile updated from %d videos (median %g views).", len(videos), median)
     return data
+
+
+def usual_views(videos: list[dict]) -> dict[str, float]:
+    """The median views of the channel's public Shorts and long videos (each needs 3 or more)."""
+    out = {}
+    for kind, test in (("short", lambda v: 0 < v["seconds"] <= 180), ("long", lambda v: v["seconds"] > 180)):
+        views = [v["views"] for v in videos if test(v) and v.get("privacy", "public") == "public"]
+        if len(views) >= 3:
+            out[kind] = float(statistics.median(views))
+    return out
+
+
+def viral_ranking(row: dict, data: dict | None = None) -> float | None:
+    """How many times its usual views (the channel's median for its format) a library video got, as of the last
+    profile refresh (weekly); None when that's not known yet."""
+    data = data if data is not None else load()
+    if not data or not row.get("youtube_id"):
+        return None
+    views = (data.get("views_by_id") or {}).get(row["youtube_id"])
+    usual = (data.get("usual_views") or {}).get(row.get("format") or "")
+    if views is None or not usual:
+        return None
+    return round(views / max(1.0, usual), 1)
 
 
 def load() -> dict | None:
@@ -414,12 +441,41 @@ def learn_openings(limit: int = 300) -> int:
             "views": views, "viewed_pct": round(float(r.get("averageViewPercentage") or 0)),
             "stayed_pct": round(100 * float(r["engagedViews"]) / max(1.0, float(r["views"])))
             if r.get("engagedViews") is not None and r.get("views") else None,
-            "days": age, "measured": now.date().isoformat()}
+            "days": age, "measured": now.date().isoformat(),
+            **{k: v for k, v in (script.get("packaging") or {}).items() if isinstance(v, str)}}
         added += 1
     if added:
         OPENINGS_FILE.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
         log.info("Learned from %d more Short opening(s) (how many viewers stayed past the first second).", added)
     return added
+
+
+PACKAGING_MEASURE = {"opening": "stayed_pct", "shape": "viewed_pct", "title_form": "views",
+                     "thumb_kind": "views"}  # what each part of a Short's packaging mostly decides
+
+
+def packaging_weights(kind: str, choices, min_shorts: int = 3) -> dict[str, float]:
+    """Pick weights for one part of a Short's packaging (its opening, story shape, ...), from how this channel's own
+    Shorts did with each: an opening that kept more viewers past the first second comes up more often, one that lost
+    them less often (never dropped: tastes change). Anything tried on fewer than min_shorts Shorts keeps weight 1,
+    so new styles still get their chance."""
+    names = list(choices)
+    measure = PACKAGING_MEASURE.get(kind, "stayed_pct")
+    groups: dict[str, list[float]] = {}
+    for o in load_openings()["shorts"].values():
+        value, score = o.get(kind), o.get(measure)
+        if value in names and isinstance(score, (int, float)) and o.get("views", 0) >= OPENING_MIN_VIEWS:
+            groups.setdefault(value, []).append(float(score))
+    every = [x for xs in groups.values() for x in xs]
+    if not every:
+        return {n: 1.0 for n in names}
+    overall = max(1e-6, sum(every) / len(every))
+    weights = {}
+    for n in names:
+        xs = groups.get(n) or []
+        weights[n] = round(min(2.5, max(0.4, (sum(xs) / len(xs) / overall) ** 2)), 3) \
+            if len(xs) >= min_shorts else 1.0
+    return weights
 
 
 def openings_block(count: int = 4) -> str:

@@ -23,6 +23,11 @@ DEFAULTS: dict[str, Any] = {
              "category_id": 27,
              "fallback_visuals": ["nature landscape", "space stars"]},
         ],
+        # Brand sayings (16 Dec 2026, Codie Sanchez: "words that identify them, like a sports team"): one of these
+        # closes the description of about one video in sayings_every, never the same one twice in a row. A line
+        # repeated on every video reads as mass produced (channel check, 7 Dec 2026), so they rotate. [] = off.
+        "sayings": ["Look up. Then look closer.", "Every star has a story.", "Stay curious, Horizon crew."],
+        "sayings_every": 3,
     },
     "llm": {"provider": "claude", "research": True,
             "gemini_model": "gemini-3.6-flash", "gemini_fallback_models": ["gemini-3.5-flash-lite", "gemini-3.8-flash"],
@@ -54,6 +59,8 @@ DEFAULTS: dict[str, Any] = {
                   "restart_on_update": True, "stuck_minutes": 45},
     "updates": {"from_github": True, "check_hours": 6, "repo": "yashvasin1970/AutoTube-Studio", "branch": "main"},
     "failed_videos": {"delete_after_failures": 2, "max_requeues": 2},
+    # skycal.py: timely Shorts before sky events and round anniversaries, and the one-time starter topics
+    "ideas": {"timely": True, "timely_gap_days": 3, "starter_topics": True},
     "youtube_skills": {"enabled": True, "humanize": True, "fix_titles": True, "fix_description": True},
     "output": {"keep_work_files": False, "desktop_folder": "AutoTube Videos", "delete_uploaded_after_days": 3},
 }

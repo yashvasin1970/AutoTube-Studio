@@ -57,6 +57,15 @@ DEFAULTS = {
     "gold_every_days": 7,      # YouTube is searched this often (each search uses 100 of the 10,000 daily API units)
     "gold_searches": ["ISRO mission", "black hole explained", "space mission", "how rockets work", "universe facts",
                       "future technology explained", "science facts you didn't know"],
+    # Searches for title FORMATS that break out in any niche (16 Dec 2026, "100 Viral Video Ideas": "copy with
+    # taste", e.g. "What Happens Inside the White House on Inauguration Day" -> ISRO mission control before a landing).
+    "gold_format_searches": ["what happened when", "we were wrong about", "what lies beneath"],
+    # "Market cap" (MrBeast, in the same book): how much YouTube viewers want each subject, measured as the median
+    # views of the top 10 videos about it from the last year, so the bigger subject leads when two fit equally.
+    "interest": True,
+    "interest_every_days": 14,  # each subject is one search (100 API units)
+    "interest_subjects": ["black hole", "neutron star", "Mars", "the Moon", "Jupiter", "Saturn", "asteroid",
+                          "James Webb telescope", "Voyager", "ISRO", "SpaceX", "NASA", "the Sun", "exoplanet"],
     "gold_max_subscribers": 100000,  # a small channel...
     "gold_ratio": 5.0,               # ...whose video has at least this many views per subscriber...
     "gold_min_views": 30000,         # ...and at least this many views
@@ -1009,7 +1018,8 @@ def find_gold_mines(cfg: dict, yt) -> list[dict]:
     after = (_now() - dt.timedelta(days=int(30.5 * g["gold_months"]))).strftime("%Y-%m-%dT%H:%M:%SZ")
     ids: list[str] = []
     failed = 0
-    for query in g["gold_searches"]:
+    searches = list(dict.fromkeys(list(g["gold_searches"]) + list(g.get("gold_format_searches") or [])))
+    for query in searches:
         try:
             res = yt.search().list(part="id", q=query, type="video", order="viewCount", maxResults=50,
                                    publishedAfter=after, regionCode="IN", relevanceLanguage="en").execute()
@@ -1018,7 +1028,7 @@ def find_gold_mines(cfg: dict, yt) -> list[dict]:
             failed += 1
             continue
         ids += [it["id"]["videoId"] for it in res.get("items", []) if it.get("id", {}).get("videoId")]
-    if failed and failed == len(g["gold_searches"]):
+    if failed and failed == len(searches):
         raise RuntimeError("every YouTube search failed (out of API units for today?)")
     ids = list(dict.fromkeys(ids))
     videos = []
@@ -1114,7 +1124,10 @@ The channel's content pillars:
 {pillars}
 
 Pick up to {n} whose idea fits one of the pillars and that this channel can make better: same viewer curiosity,
-a stronger question, clearer real numbers, better visuals. Best first. Skip anything off-pillar, clickbait the
+a stronger question, clearer real numbers, better visuals. Best first. A video from another niche can be picked
+too when its FORMAT carries over to a real space subject ("copy with taste"): e.g. "What Happens Inside the White
+House on Inauguration Day" becomes "What happens inside ISRO mission control before a landing". Move the format,
+keep nothing else of it. Skip anything that fits neither way, clickbait the
 facts can't back, politics, casualties or fighting, mocking another country, celebrity gossip, anything only
 true in one video's opinion, and anything the channel already covered:
 {covered}
@@ -1161,6 +1174,63 @@ not sure of a detail, leave it out rather than guess. Return an empty list if no
         return ideas
     finally:
         _scouting.clear()
+
+
+# ------------------------------------------------------------------ "market cap": what viewers want most
+
+
+def measure_interest(cfg: dict, yt=None, force: bool = False) -> dict:
+    """Every interest_every_days: for each subject in interest_subjects, the median views of the 10 most-viewed
+    YouTube videos about it from the last 12 months. Saved for interest_block. Returns {subject: median views}."""
+    from . import uploader
+
+    g = settings(cfg)
+    if not g["interest"] or not g["interest_subjects"] or not (yt or uploader.is_authorized()):
+        return {}
+    state = _load("interest.json")
+    last = state.get("checked")
+    if not force and last and _now() - dt.datetime.fromisoformat(last) < dt.timedelta(days=g["interest_every_days"]):
+        return {}
+    yt = yt or uploader.client()
+    after = (_now() - dt.timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    measured: dict[str, int] = {}
+    for subject in g["interest_subjects"]:
+        try:
+            res = yt.search().list(part="id", q=subject, type="video", order="viewCount", maxResults=10,
+                                   publishedAfter=after, relevanceLanguage="en").execute()
+            ids = [it["id"]["videoId"] for it in res.get("items", []) if it.get("id", {}).get("videoId")]
+            if not ids:
+                continue
+            stats = yt.videos().list(part="statistics", id=",".join(ids)).execute().get("items", [])
+        except Exception as exc:
+            log.info("Interest: couldn't measure %r: %s", subject, exc)
+            continue
+        views = sorted(int(v.get("statistics", {}).get("viewCount", 0)) for v in stats)
+        if views:
+            measured[subject] = views[len(views) // 2]
+    if not measured:
+        return {}  # nothing measured (out of API units?): try again next time
+    state = {"checked": _now().isoformat(), "subjects": measured}
+    _save("interest.json", state)
+    log.info("Viewer interest measured for %d subjects; biggest: %s", len(measured),
+             ", ".join(k for k, _ in sorted(measured.items(), key=lambda kv: -kv[1])[:3]))
+    return measured
+
+
+def _short_count(n: int) -> str:
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}K" if n >= 1e3 else str(n)
+
+
+def interest_block() -> str:
+    """The measured interest as text for topic and script prompts."""
+    subjects = _load("interest.json").get("subjects") or {}
+    if len(subjects) < 3:
+        return ""
+    ranked = sorted(subjects.items(), key=lambda kv: -kv[1])
+    return ("How much YouTube viewers want each subject (median views of the top 10 videos about it in the last "
+            "year): " + ", ".join(f"{k} {_short_count(v)}" for k, v in ranked) + ". When two subjects fit a video "
+            "equally well, lead with the one viewers want more (in the topic, the title's first words and the "
+            "thumbnail); data guides, it doesn't decide: the story still has to be true and fit the channel.")
 
 
 def _gold_angle(rec: dict) -> str:
@@ -1231,13 +1301,16 @@ def gold_block(limit: int = 5) -> str:
 
 def before_video(cfg: dict) -> None:
     """The autopilot's growth checks before it makes a video. Never raises."""
-    from . import report
+    from . import report, skycal
 
     for name, step in (("news", lambda: check_news(cfg)), ("sequels", lambda: _daily_sequels(cfg)),
                        ("comments", lambda: fetch_comments(cfg)), ("weekly report", lambda: report.weekly(cfg)),
                        ("title tests", lambda: title_tests(cfg)), ("milestones", lambda: check_milestone(cfg)),
                        ("viewer requests", lambda: auto_queue_requests(cfg)),
-                       ("gold mines", lambda: scout_gold_mines(cfg))):
+                       ("gold mines", lambda: scout_gold_mines(cfg)),
+                       ("viewer interest", lambda: measure_interest(cfg)),
+                       ("timely topics", lambda: skycal.queue_timely(cfg)),
+                       ("starter topics", lambda: skycal.queue_starter(cfg))):
         try:
             step()
         except Exception as exc:

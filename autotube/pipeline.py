@@ -27,7 +27,8 @@ from .llm import (ScriptWriter, VideoScript, clean_hook, clean_post, clean_scrip
 from .making import Making
 from .media import Clip, ShotRequest, StockFootage, credits, exact_tokens, shows_exact, subject_score
 from .render import FPS, Shot, grab_frame, plan_shots, render_video
-from .thumbnail import ACCENTS, LAYOUTS, make_thumbnail, make_versus_thumbnail, versus_names
+from .thumbnail import (LAYOUTS, contrast_accents, fewer_words, make_thumbnail, make_versus_thumbnail,
+                        readable_at_18, versus_names)
 from .tts import Narration, prune_cache, synthesize
 from .utils import (OUTPUT_DIR, ROOT, data_home, desktop_dir, fmt_timestamp, font_family_name,
                     is_temporary_error, log, safe_filename, slugify, stay_awake)
@@ -119,6 +120,30 @@ def requeue(line: str) -> bool:
     lines.append(line.strip())
     TOPICS_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return True
+
+
+# Kinds of cover (16 Dec 2026, from "Top 100 Thumbnails" by Jon Youshaei: the best thumbnails each play on one of
+# a few emotions): plain (the subject named, in the rotating layouts), arrow (a red arrow at the subject with a short
+# label), mystery (the subject in a spotlight, the rest dark, the "what's hidden" text) and scale (the striking real
+# number, big). Comparison is the "X vs Y" split-screen cover, used whenever a title compares two things.
+THUMB_KINDS = {"plain": 1.0, "arrow": 1.0, "mystery": 0.8, "scale": 0.8}
+
+
+def cover_for_kind(kind: str, script) -> tuple[str, str, str | None]:
+    """(kind, cover text, layout or None for the rotation) for that kind of cover. Falls back to "plain" when the
+    script has no text for it (no number for scale, no third option for mystery). The text has at most 4 words."""
+    options = [" ".join(str(t).split()) for t in script.thumbnail_text_options if str(t).strip()]
+    main = fewer_words(script.thumbnail_text or (options[0] if options else ""))
+    if kind == "scale":
+        nums = [t for t in options[1:] if re.search(r"\d", t) and len(t.split()) <= 4]
+        if nums:
+            return "scale", nums[0], "outline"
+    elif kind == "mystery":
+        if len(options) >= 3 and len(options[2].split()) <= 4:
+            return "mystery", options[2], "spotlight"
+    elif kind == "arrow":
+        return "arrow", main, "arrow"
+    return "plain", main, None
 
 
 def _requeue_ledger() -> dict:
@@ -585,9 +610,20 @@ class Pipeline:
             return ""
         return f"New stories every day. Subscribe in one tap: {url}" if url else ""
 
+    def _saying(self, rng: random.Random | None = None) -> str:
+        """One of the channel's sayings (channel.sayings), on about one video in channel.sayings_every, never the
+        same one as the last time; "" otherwise."""
+        ch = self.cfg["channel"]
+        sayings = [" ".join(str(x).split()) for x in ch.get("sayings") or [] if str(x).strip()]
+        every = int(ch.get("sayings_every", 3) or 0)
+        rng = rng or random.Random()
+        if not sayings or every <= 0 or rng.random() >= 1 / every:
+            return ""
+        return variety.pick("saying", {x: 1.0 for x in sayings}, avoid=min(len(sayings) - 1, 2), rng=rng)
+
     def _metadata(self, script: VideoScript, fmt: str, pillar: dict, narration: Narration,
                   clips: list, sources: list[dict]) -> dict:
-        parts = [script.description.strip(), self._subscribe_line()]
+        parts = [script.description.strip(), self._saying(), self._subscribe_line()]
         if fmt == "long":
             chapters = self._chapters(script, narration)
             if chapters:
@@ -646,6 +682,8 @@ class Pipeline:
         fact_report: dict | None = None  # scriptcheck.fact_check's report, when it ran
         fact_hold: str | None = None   # why the fact check holds this video back as a private draft
         draft_scores: list[dict] = []  # each script draft's scores (scriptcheck.pick_best)
+        cover = ""  # the thumbnail the AI pictured when it picked the topic
+        viral: dict | None = None  # the viral checklist's result (scriptcheck.viral_check)
         succeeded = False
         forget: list[dict] = []  # failed tries to delete once this one has stopped (see _give_back)
         mk = self._mk = Making(vid, fmt, opts.origin)
@@ -707,7 +745,7 @@ class Pipeline:
                     avoid: list[str] = []
                     for attempt in range(3):  # an AI pick that repeats an earlier video gets two more tries
                         idea = writer.pick_topic(pillar, fmt, avoid + history.recent_topics())
-                        topic, angle = idea.topic, idea.angle
+                        topic, angle, cover = idea.topic, idea.angle, idea.thumbnail
                         rep = scriptcheck.find_repeat(f"{topic} {angle}", past,
                                                       float(qcfg["repeat_threshold"])) if past else None
                         if not rep:
@@ -781,7 +819,8 @@ class Pipeline:
                         self._step("Writing the script" + (f" (draft {d + 1} of {n})" if n > 1 else ""),
                                    0.12 + 0.02 * d)
                         try:
-                            drafts.append(writer.write_script(topic, angle, pillar, fmt, notes, style=style))
+                            drafts.append(writer.write_script(topic, angle, pillar, fmt, notes, style=style,
+                                                              cover=cover))
                         except Exception:
                             if not drafts and d == n - 1:
                                 raise
@@ -794,6 +833,23 @@ class Pipeline:
                     script = drafts[best]
                     if draft_scores:
                         mk.set(drafts=draft_scores, draft_picked=best)
+                    if qcfg.get("viral_check", True):  # Codie Sanchez's viral checklist (scriptcheck.VIRAL_BOXES)
+                        self._step("Checking the script against the viral checklist", 0.16)
+                        viral = scriptcheck.viral_check(writer, script, topic)
+                        if viral["ran"] and viral["score"] < int(qcfg.get("viral_min", 4)) and viral["fix"]:
+                            log.info("Viral checklist: %d of %d boxes (%s); reworking the packaging: %s",
+                                     viral["score"], len(scriptcheck.VIRAL_BOXES), ", ".join(viral["ticked"]),
+                                     viral["fix"])
+                            try:
+                                script = writer.revise_packaging(script, viral["fix"], pillar, animated)
+                                again = scriptcheck.viral_check(writer, script, topic)
+                                viral = {**again, "before": viral["score"]} if again["ran"] else viral
+                            except Exception as exc:  # noqa: BLE001
+                                log.warning("Couldn't rework the packaging (%s); keeping the script.", exc)
+                        if viral["ran"]:
+                            log.info("Viral checklist: %d of %d boxes: %s", viral["score"],
+                                     len(scriptcheck.VIRAL_BOXES), ", ".join(viral["ticked"]) or "none")
+                            mk.set(viral=viral)
                     if qcfg["fact_check"]:
                         mk.step("factcheck")
                         self._step("Fact-checking the script against the research", 0.17)
@@ -827,7 +883,10 @@ class Pipeline:
                    scenes=[{"text": s.narration, "rank": s.rank, "label": s.rank_label} for s in script.scenes])
             mk.step("script", "done", f"{len(script.scenes)} scenes, {script.word_count()} words"
                     + (f" · yt-human: {len(human_fixes)} AI tells taken out" if human_fixes else "")
-                    + (f" · reads human: {human_score['verdict']}" if human_score else ""))
+                    + (f" · reads human: {human_score['verdict']}" if human_score else "")
+                    + (f" · viral checklist: {viral['score']} of {len(scriptcheck.VIRAL_BOXES)}"
+                       + (f" (was {viral['before']})" if viral.get("before") is not None else "")
+                       if viral and viral.get("ran") else ""))
             if fact_report is None:
                 mk.step("factcheck", "skipped", "Off" if not scriptcheck.settings(self.cfg)["fact_check"] else
                         "A saved script: not checked again" if (earlier or opts.script_path) else "Demo mode")
@@ -1744,6 +1803,17 @@ class Pipeline:
                 return i
         return pick
 
+    @staticmethod
+    def _save_packaging(folder: Path, script: VideoScript) -> None:
+        """Add the cover's kind to script.json's packaging, so the channel's results can show which kind works."""
+        path = folder / "script.json"
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            saved.setdefault("script", {})["packaging"] = dict(script.packaging)
+            path.write_text(json.dumps(saved, indent=2, ensure_ascii=False), encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            log.debug("Couldn't note the packaging in script.json: %s", exc)
+
     def _thumbnail_variants(self, script: VideoScript, shots: list[Shot], workdir: Path, folder: Path, pick: int,
                             scored: list, font, accent: str, size: tuple[int, int],
                             layout: str | None = None) -> list[Path]:
@@ -1783,11 +1853,15 @@ class Pipeline:
         if vary and scored:
             pick = self._fresh_photo(shots, scored, pick)
         layout = variety.pick("thumb_layout", {name: 1.0 for name in LAYOUTS}, avoid=2) if vary else "highlight"
-        accent = (variety.pick("thumb_accent", {c: 1.0 for c in ACCENTS}, avoid=2) if vary
-                  else tcfg.get("accent_color", "#FFD400"))
+        kind, text = "plain", fewer_words(script.thumbnail_text)
+        if vary:  # the kinds of cover from "Top 100 Thumbnails" (THUMB_KINDS); the ones that get more views come up more
+            from .insights import packaging_weights
+            kind = variety.pick("thumb_kind", packaging_weights("thumb_kind", THUMB_KINDS), avoid=1)
+            kind, text, kind_layout = cover_for_kind(kind, script)
+            layout = kind_layout or layout
+            script.packaging["thumb_kind"] = kind
         if vary and shots[pick].clip:
             variety.remember("thumb_photo", shots[pick].clip.key)
-        log.info("Thumbnail: %s layout, accent %s", layout, accent)
         thumb_size = (1280, 720) if fmt == "long" else (1080, 1920)
         shot_file, at = workdir / "shots" / f"shot_{pick:04d}.mp4", shots[pick].frames / FPS / 2
         font = self._caption_font("thumbnail")
@@ -1803,6 +1877,11 @@ class Pipeline:
                 log.warning("Couldn't render the 3D thumbnail, using a frame of the video: %s", exc)
         fits = photo and (clip.width >= clip.height) == (fmt == "long")
         frame = photo if fits else grab_frame(shot_file, at, workdir / "frame.jpg", *thumb_size)
+        # an accent from across the colour wheel from the picture's own colour (yellow on a blue sky), as the
+        # checklist in "Top 100 Thumbnails" asks; still never the same as the last two covers
+        accent = (variety.pick("thumb_accent", contrast_accents(frame), avoid=2) if vary
+                  else tcfg.get("accent_color", "#FFD400"))
+        log.info("Thumbnail: %s cover, %s layout, accent %s, text %r", kind, layout, accent, text)
         sides = self._versus_pictures(script, shots, workdir, thumb_size)
         thumb = None
         if sides:  # "X vs Y": a split-screen cover, one side each (thumbnails B and C stay single-picture)
@@ -1815,8 +1894,16 @@ class Pipeline:
                 log.warning("Couldn't make the split-screen thumbnail, using a single picture: %s", exc)
                 sides = None
         if thumb is None:
-            thumb = make_thumbnail(frame, script.thumbnail_text, folder / "thumbnail.jpg", font_path=font,
+            thumb = make_thumbnail(frame, text, folder / "thumbnail.jpg", font_path=font,
                                    accent=accent, size=thumb_size, layout=layout)
+            for most in (3, 2):  # the 18% rule: text that can't be read in the phone feed is made shorter
+                if readable_at_18() or len(text.split()) <= most:
+                    break
+                text = fewer_words(text, most)
+                log.info("Thumbnail text too small to read at 18%% size; shorter: %r", text)
+                thumb = make_thumbnail(frame, text, folder / "thumbnail.jpg", font_path=font,
+                                       accent=accent, size=thumb_size, layout=layout)
+        self._save_packaging(folder, script)
         if fmt == "long":
             self._thumbnail_variants(script, shots, workdir, folder, pick, scored, font, accent, thumb_size,
                                      layout if vary else None)
@@ -1826,7 +1913,7 @@ class Pipeline:
                                       winner=script.versus_winner, size=(1080, 1080))
             else:
                 post_frame = photo or grab_frame(shot_file, at, workdir / "post_frame.jpg", 1080, 1080)
-                make_thumbnail(post_frame, script.thumbnail_text, folder / "post.jpg", font_path=font, accent=accent,
+                make_thumbnail(post_frame, text, folder / "post.jpg", font_path=font, accent=accent,
                                size=(1080, 1080), layout=layout)
         except Exception as exc:  # the post is a bonus: never let it fail the video
             log.warning("Couldn't make the channel post picture: %s", exc)
