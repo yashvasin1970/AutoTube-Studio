@@ -97,3 +97,12 @@ def test_repeat_check_sees_past_topics_not_only_titles(tmp_path, monkeypatch):
     past = history.past_subjects()
     assert past == ["Why octopuses have three hearts", "Three Hearts"]
     assert sc.find_repeat("Why octopuses have three hearts (the heart that stops when it swims)", past, 0.6)
+
+
+def test_fixes_that_mention_the_notes_are_not_used():
+    from autotube.scriptcheck import mentions_notes
+
+    assert mentions_notes("What 9G Refers To According to the Notes")  # went out as a title on 15 Dec 2026
+    assert mentions_notes("Based on the research, Tejas reaches Mach 1.6")
+    assert not mentions_notes("How India's Scramjet Engine Survives 2,000°C Heat")
+    assert not mentions_notes("The pilot notes the warning light")

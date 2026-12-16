@@ -6,47 +6,60 @@ channel:
   name: "Beyond_Horizon"
   language: "en"                 # ISO code used for YouTube metadata
   language_name: "English"       # language the script is written in
-  audience: "curious viewers in India and around the world who enjoy space exploration, astronomy, ISRO and NASA missions, cosmic mysteries, and surprising science and future technology"
-  tone: "curious, cinematic and clear: open with one specific question or surprising fact, explain it with verified evidence and simple comparisons, and make complex science understandable without exaggeration"
-  # Space + Science focus: one repeatable question-led format across three closely related pillars.
-  # Keep ISRO and Indian space achievements visible while making topics understandable to a global audience.
+  audience: "viewers in India and around the world, mostly men aged 25-44, who follow Indian aerospace and defence technology: fighter jets, jet and scramjet engines, missiles, warships, submarines and the engineering behind them"
+  tone: "confident, cinematic and clear: open with one specific number or surprising fact, explain the engineering with verified evidence and simple comparisons, factual and respectful, never jingoistic and never mocking another country"
+  # Indian aerospace & defence technology since 16 Dec 2026 (vidIQ audit: views up 9x in 30 days, all from jet,
+  # engine and missile Shorts; space, animal and nature Shorts mostly got under 30 views). One niche: no animals.
   # category_id: 27 = Education, 28 = Science & Technology
   pillars:
-    - name: "Space Missions & Exploration"
-      description: "Question-led stories about ISRO, NASA, ESA and other documented space missions: rockets, Moon and Mars exploration, satellites, space telescopes, astronauts and the engineering challenges behind missions. Include Indian achievements naturally, but choose stories for their interesting question rather than as routine news recaps."
+    - name: "Engines & Propulsion"
+      description: "How India's engines actually work and what makes them hard to build: scramjets, ramjets, jet engines (Kaveri, the Tejas and AMCA engines), rocket engines and hypersonic propulsion. One mechanism per video, with its real numbers."
       category_id: 28
-      fallback_visuals: ["rocket launch", "spacecraft in orbit", "Moon surface", "Mars rover", "space telescope"]
-      short_seconds: 40
-      follow_text: "Follow for space missions and discoveries"
-      weight: 2                    # share of videos: 2 of 4 - ISRO and mission stories got the channel's space views
-      short_style: footage         # real rockets, launches and mission imagery
-      providers: ["nasa", "commons", "pixabay", "pexels"]
-      series: "Space Missions"     # Shorts are numbered episodes ("Space Missions #3") with their own playlist
-      playlist_title: "Space Missions & Exploration"
-      playlist_description: "The surprising questions behind space missions, rockets, satellites and exploration."
-    - name: "Cosmic Mysteries & Astronomy"
-      description: "One compelling, answerable question about black holes, neutron stars, exoplanets, galaxies, dark matter, the early universe, stars or unusual planetary science. Explain what scientists know, what evidence supports it, and what remains uncertain."
-      category_id: 28
-      fallback_visuals: ["black hole accretion disk", "spiral galaxy", "exoplanet", "neutron star", "deep space nebula"]
-      short_seconds: 40
-      follow_text: "Follow for cosmic mysteries"
-      weight: 1
-      short_style: animated        # drawn (or Blender 3D) "what if" stories: nobody can film a black hole up close
-      series: "Cosmic Mysteries"
-      playlist_title: "Cosmic Mysteries & Astronomy"
-      playlist_description: "Black holes, strange worlds, galaxies and the biggest questions in astronomy."
-    - name: "Future Science & Technology"
-      description: "Surprising why/how stories about the science shaping the future: propulsion, robotics, AI, quantum technology, materials, energy, physics and Indian engineering innovation. Focus on a real mechanism, breakthrough or limitation, not hype or unsupported predictions."
-      category_id: 28
-      fallback_visuals: ["rocket engine test", "robotics laboratory", "satellite technology", "quantum computer", "scientific experiment"]
-      short_seconds: 40
-      follow_text: "Follow for future science and technology"
-      weight: 1
-      short_style: footage         # real labs, engines and machines
+      fallback_visuals: ["jet engine test", "rocket engine test", "afterburner", "hypersonic missile", "engine turbine"]
+      short_seconds: 50
+      follow_text: "Follow for Indian aerospace tech"
+      weight: 2                    # the channel's two best Shorts are scramjet engines (1.5K and 1.4K views)
+      short_style: footage
       providers: ["commons", "pixabay", "pexels", "nasa"]
-      series: "Future Tech"
-      playlist_title: "Future Science & Technology"
-      playlist_description: "The science and engineering behind tomorrow's technology, explained through surprising questions."
+      series: "Engine Files"
+      playlist_title: "Engines & Propulsion"
+      playlist_description: "Scramjets, jet engines and rocket engines: how India's propulsion actually works."
+    - name: "Fighter Jets & Aircraft"
+      description: "The engineering behind Indian military aircraft: Tejas, AMCA, Su-30MKI, Rafale in Indian service, helicopters and drones. Why a design choice was made, what it costs and what it makes possible."
+      category_id: 28
+      fallback_visuals: ["fighter jet takeoff", "fighter jet cockpit", "jet formation flight", "aircraft carrier jet", "military drone"]
+      short_seconds: 50
+      follow_text: "Follow for Indian aerospace tech"
+      weight: 2                    # Tejas and stealth-fighter videos are the channel's next best
+      short_style: footage
+      providers: ["commons", "pixabay", "pexels"]
+      series: "Jet Files"
+      playlist_title: "Fighter Jets & Aircraft"
+      playlist_description: "Tejas, AMCA, Sukhoi and more: the engineering behind India's military aircraft."
+    - name: "Missiles & Strategic Systems"
+      description: "How Indian missiles and strategic systems work: BrahMos, Agni, Prithvi, Akash, air-breathing and hypersonic missiles, MIRVs and air defence. The physics and engineering, from public sources only, never operational or targeting detail."
+      category_id: 28
+      fallback_visuals: ["missile launch", "missile test", "air defence system", "launch vehicle", "radar dish"]
+      short_seconds: 50
+      follow_text: "Follow for Indian aerospace tech"
+      weight: 2
+      short_style: footage
+      providers: ["commons", "pixabay", "pexels"]
+      series: "Missile Files"
+      playlist_title: "Missiles & Strategic Systems"
+      playlist_description: "BrahMos, Agni and more: how India's missiles work, explained from public sources."
+    - name: "Navy & Launch Vehicles"
+      description: "The engineering of Indian warships, submarines and carriers (INS Vikrant, INS Arihant), and of ISRO's launch vehicles and Gaganyaan where it is hardware and propulsion, not astronomy."
+      category_id: 28
+      fallback_visuals: ["aircraft carrier", "warship at sea", "submarine surfacing", "rocket launch", "naval helicopter"]
+      short_seconds: 50
+      follow_text: "Follow for Indian aerospace tech"
+      weight: 1
+      short_style: footage
+      providers: ["commons", "nasa", "pixabay", "pexels"]
+      series: "Sea & Launch Files"
+      playlist_title: "Navy & Launch Vehicles"
+      playlist_description: "Carriers, submarines and rockets: the engineering behind India's navy and launch vehicles."
 
 growth:                          # turning viewers into subscribers
   follow_card: true              # a Short's last seconds show the pillar's follow_text (on screen only, never spoken)
@@ -63,10 +76,10 @@ growth:                          # turning viewers into subscribers
   sequel_min_views: 800
   sequels_per_day: 1
   news: true                     # before each video, Google News is checked (at most every news_every_minutes) for a big
-  news_every_minutes: 90         # space or science story;   one becomes a Short queued next that goes public
+  news_every_minutes: 90         # aerospace or defence story; one becomes a Short queued next that goes public
   news_publish_minutes: 25       # this many minutes after upload, instead of waiting for a free publish time
-  news_searches: ["ISRO launch", "NASA mission", "Gaganyaan", "James Webb telescope discovery", "black hole discovery",
-                  "exoplanet discovery", "rocket launch record", "space science breakthrough"]
+  news_searches: ["DRDO test", "Tejas Mk1A", "AMCA fighter", "BrahMos", "Indian Navy commissioning", "scramjet India",
+                  "HAL helicopter", "Agni missile test", "Kaveri engine", "ISRO launch vehicle"]
   comment_replies: true          # new comments get reply drafts in AutoTube Studio; you approve each one (never automatic)
   reels: true                    # each Short is also saved with a caption in <Desktop videos folder>/Reels ready,
   reels_keep_days: 14            # ready for Instagram and Facebook Reels (older ones are removed)
@@ -85,12 +98,12 @@ growth:                          # turning viewers into subscribers
   gold_min_views: 30000          # Studio's Autopilot tab). Each search uses 100 of the 10,000 daily YouTube API units.
   gold_per_week: 3
   gold_auto_queue: 3
-  gold_searches: ["ISRO mission", "black hole explained", "space mission", "how rockets work", "universe facts",
-                  "future technology explained", "science facts you didn't know"]
+  gold_searches: ["Indian defence technology", "fighter jet explained", "jet engine explained", "hypersonic missile",
+                  "scramjet engine", "Indian Navy", "Tejas fighter jet"]
 
 topics:                          # when the AI picks a topic itself (topics.txt, news and sequels come first)
-  long_countdown_share: 0.5      # long videos as ranked countdowns ("7 Fastest Spacecraft Ever Launched, Ranked")
-  short_versus_share: 0.25       # Shorts as comparisons ("Webb vs Hubble: Why Can Only One See the First Galaxies?")
+  long_countdown_share: 0.5      # long videos as ranked countdowns ("Top 7 Indian Missiles Ranked by Speed")
+  short_versus_share: 0.25       # Shorts as comparisons ("BrahMos vs Tomahawk: Why Is One So Hard to Intercept?")
 
 alerts:                          # phone alerts through the free ntfy app (Android/iPhone). Off while ntfy_topic is "".
   ntfy_topic: "autotube-312144b59b40"  # in the app, subscribe to a name nobody could guess (it works like a password),
@@ -183,8 +196,8 @@ formats:
     height: 1920
     target_seconds: 45           # 22 Nov 2026: the channel's two best Shorts (1,299 and 1,217 views) are 44 s; shorter
                                  # Shorts are watched to the end and replayed more, which is what YouTube pushes
-    length_test: [25, 40]        # 16 Dec 2026: Shorts take turns at about 25 s and 40 s (overrides the lengths above);
-                                 # the weekly report compares "under_30s" with "30_44s". Keep the winner, then [] = off
+    length_test: [35, 50]        # 16 Dec 2026: Shorts take turns at about 35 s and 50 s (overrides the lengths above);
+                                 # the weekly report compares "30_44s" with "45_59s". Keep the winner, then [] = off
     style: animated              # footage = narration over real footage | animated = a drawn "what if" story
                                  # (each pillar's short_style overrides this)
                                  # (shadow figure, illustrated scenes; free, made on this PC). Shorts switched to

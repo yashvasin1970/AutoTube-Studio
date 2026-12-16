@@ -254,7 +254,7 @@ def _ask_style(font_name: str, width: int, height: int) -> str:
 
 def _ask_events(start: float, end: float, text: str, width: int, height: int, highlight_color: str,
                 y_share: float) -> list[str]:
-    """The end question ("Would you ride Gaganyaan on its first flight?"): over a Short's last seconds, to get comments.
+    """The end question ("Would you land a Rafale on a highway?"): over a Short's last seconds, to get comments.
     Its last word is in the highlight colour."""
     words = _escape(" ".join(text.split()).upper()).split()
     if not words or end - start < 1.0:

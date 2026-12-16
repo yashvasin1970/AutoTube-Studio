@@ -33,7 +33,10 @@ DEFAULTS: dict[str, Any] = {
     "formats": {
         "short": {"width": 1080, "height": 1920, "target_seconds": 50, "shot_seconds": 2.8,
                   "captions": "word_pop", "words_per_caption": 3, "uppercase_captions": True,
-                  "thumbnail_last_frame": True},
+                  "thumbnail_last_frame": True,
+                  # Shorts take turns at these lengths, so the weekly insights can compare them (16 Dec 2026: the
+                  # channel's best Shorts ran 46-50 s). [] in config.yaml turns the test off.
+                  "length_test": [35, 50]},
         "long": {"width": 1920, "height": 1080, "target_minutes": 8, "shot_seconds": 5.5,
                  "captions": "subtitles", "uppercase_captions": False},
     },
